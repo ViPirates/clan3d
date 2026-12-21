@@ -46,13 +46,13 @@ export const SEAT_CATALOGUE = [
   seat("research-s2", "research", -18, 6.55, 0),
   seat("research-s3", "research", -19.2, 6.55, 0),
   // meeting room (enlarged, enclosed): three chairs per side of the
-  // 2.8x1.3 table centred (-16.5,-1.8); anchors = exact chair spots
-  seat("meeting-s1", "meeting", -17.5, -0.85, Math.PI),
-  seat("meeting-s2", "meeting", -16.5, -0.85, Math.PI),
-  seat("meeting-s3", "meeting", -15.5, -0.85, Math.PI),
-  seat("meeting-n1", "meeting", -17.5, -2.75, 0),
-  seat("meeting-n2", "meeting", -16.5, -2.75, 0),
-  seat("meeting-n3", "meeting", -15.5, -2.75, 0),
+  // 2.8x1.3 table centred (24.89,0) in east meeting wing; anchors = exact chair spots
+  seat("meeting-s1", "meeting", 23.89, 0.95, Math.PI),
+  seat("meeting-s2", "meeting", 24.89, 0.95, Math.PI),
+  seat("meeting-s3", "meeting", 25.89, 0.95, Math.PI),
+  seat("meeting-n1", "meeting", 23.89, -0.95, 0),
+  seat("meeting-n2", "meeting", 24.89, -0.95, 0),
+  seat("meeting-n3", "meeting", 25.89, -0.95, 0),
   // lobby waiting sofa (3 cushions)
   seat("lobby-sofa-1", "lobby", -17.03, 3.27, Math.PI),
   seat("lobby-sofa-2", "lobby", -16.2, 3.27, Math.PI),

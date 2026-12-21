@@ -204,10 +204,11 @@ test("meeting room: enlarged enclosed plan, walkways >= 0.88m every side", () =>
     assert.ok(seat.x > r.minX && seat.x < r.maxX && seat.z > r.minZ && seat.z < r.maxZ);
     assert.ok(Math.abs(seat.z - t.cz) > t.d / 2, "seat not inside table");
   }
-  // door in south wall, swing arc (radius = width) clears table/chairs
+  // door in west glass partition, swing arc clears table/chairs:
+  // hinge (22.4, 0.5), radius 1.0 -> arc reaches x 23.4, table starts 23.49
   const d = MEETING_ROOM_PLAN.door;
   assert.equal(d.width, 1.0);
-  assert.ok(d.hingeX - d.width >= t.cx + t.w / 2 - 0.6, "door arc east of table end zone");
+  assert.ok(d.cx + d.width < t.cx - t.w / 2, "door arc clears table west end");
 });
 
 test("door: opens on approach, holds, soft-closes after exit", () => {
@@ -234,12 +235,13 @@ test("door: opens on approach, holds, soft-closes after exit", () => {
   assert.ok(door2.angle > mid, "reopens on approach");
 });
 
-test("layout: office lengthened, reception spacious, zero overlaps", () => {
+test("layout: reception restored, meeting east wing, zero overlaps", () => {
   assert.equal(OFFICE_PLAN.lengthBefore, 44.4);
-  assert.equal(OFFICE_PLAN.lengthAfter, 48.4);
+  assert.equal(OFFICE_PLAN.lengthAfter, 49.8);
   const r = receptionArea();
   assert.ok(r.meeting > 20 && r.meeting < 20.6, `meeting ${r.meeting}`);
-  assert.ok(r.after > r.before + 30, `reception ${r.before} -> ${r.after}`);
+  assert.equal(r.reception, 64, "original 8x8m reception band, fully open");
+  assert.ok(OFFICE_PLAN.meetingWing.minX >= 22, "meeting east of hallway");
   assert.deepEqual(officePlanIssues(), []);
 });
 
@@ -277,7 +279,7 @@ test("receptionist: warm rotating greetings, time-aware", async () => {
 
 test("windows: real openings, inside/outside aligned, no overlaps", async () => {
   const { WINDOW_OPENINGS, windowAlignmentIssues } = await import("../src/office-life.js");
-  assert.equal(WINDOW_OPENINGS.length, 25);
+  assert.equal(WINDOW_OPENINGS.length, 24);
   assert.deepEqual(windowAlignmentIssues(), []);
   for (const o of WINDOW_OPENINGS) {
     assert.ok(o.w >= 1.2 && o.h >= 1.7, `${o.wall}@${o.at} size`);

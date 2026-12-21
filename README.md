@@ -127,7 +127,7 @@ the right room with the right behaviour. A WebSocket endpoint works as well as S
   EVERY room (project rooms, owner cabin, rest, canteen, research, meeting),
   a glass double door between lobby and hallway, and a premium glass main
   entrance door — doors open on approach and soft-close after entry. The
-  office is lengthened at the lobby band so reception is spacious, with a
+  meeting room sits in a lengthened east wing (reception restored original), with a
   receptionist who stands, waves and greets arrivals (name via
   `receptionist.name` in `.clan3d.json`). Top-view walls and doors sit just
   above agent height; walk/CCTV keep full-height walls. Windows are real

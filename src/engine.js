@@ -246,17 +246,17 @@ export function startOffice(CFG) {
   ground.receiveShadow = true;
   ground.userData.topKeep = true;
   box(scene, 46.6, 0.2, 26.6, mat(0xd8d2c4, 0.95), 0, -0.1, 0); /* dollhouse slab */
-  box(scene, 4.6, 0.2, 8.6, mat(0xd8d2c4, 0.95), -24.1, -0.1, 0); /* lobby wing slab */
+  box(scene, 6.0, 0.2, 5.0, mat(0xd8d2c4, 0.95), 24.7, -0.1, 0); /* meeting wing slab */
   var slabShadow = plane(scene, 49, 29, new THREE.MeshBasicMaterial({ color: 0x3f4a3a, transparent: true, opacity: 0.18, depthWrite: false }), 1.6, -0.27, 1.6, 0, -Math.PI / 2);
   slabShadow.userData.topKeep = true;
   var floor = plane(scene, 44.4, 24.4, new THREE.MeshLambertMaterial({ map: floorTex, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), 0, 0.02, 0, 0, -Math.PI / 2);
   floor.receiveShadow = false;
-  /* lobby wing floor (office lengthened west at reception band) */
-  var wingFloor = plane(scene, 4.4, 8.4, new THREE.MeshLambertMaterial({ map: floorTex, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), -24, 0.021, 0, 0, -Math.PI / 2);
+  /* meeting wing floor (office lengthened east at hallway end) */
+  var wingFloor = plane(scene, 5.6, 4.6, new THREE.MeshLambertMaterial({ map: floorTex, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), 24.7, 0.021, 0, 0, -Math.PI / 2);
   wingFloor.receiveShadow = false;
 
   var ceil = plane(scene, 44.4, 24.4, mat(0xf7f5f0, 0.95), 0, 3.4, 0, 0, Math.PI / 2);
-  plane(scene, 4.4, 8.4, mat(0xf7f5f0, 0.95), -24, 3.4, 0, 0, Math.PI / 2); /* wing ceiling */
+  plane(scene, 5.6, 4.6, mat(0xf7f5f0, 0.95), 24.7, 3.4, 0, 0, Math.PI / 2); /* meeting wing ceiling */
   /* ceiling light panels */
   var lightPanelMat = new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0xfff6e0, emissiveIntensity: 1.6 });
   function lightPanel(x, z, w, d) {
@@ -264,7 +264,7 @@ export function startOffice(CFG) {
   }
   [-9.5, -0.5, 8.5, 17.5].forEach(function (cx) { lightPanel(cx - 2.2, -7, 2.2, 0.7); lightPanel(cx + 2.2, -7, 2.2, 0.7);
                                        lightPanel(cx - 2.2, 7, 2.2, 0.7); lightPanel(cx + 2.2, 7, 2.2, 0.7); });
-  lightPanel(-18, 0, 2.6, 0.8); lightPanel(-24, 0, 2.6, 0.8); lightPanel(-24, 2.8, 2.2, 0.7); lightPanel(-24, -2.8, 2.2, 0.7); lightPanel(-18, -7, 2.4, 0.7); lightPanel(-18, 7, 2.4, 0.7);
+  lightPanel(-18, 0, 2.6, 0.8); lightPanel(24.9, 0, 2.6, 0.8); lightPanel(-18, -7, 2.4, 0.7); lightPanel(-18, 7, 2.4, 0.7);
   for (var hx = -11; hx <= 20; hx += 5.2) lightPanel(hx, 0, 2.6, 0.55);
 
   /* hallway runner + lobby rug */
@@ -273,8 +273,8 @@ export function startOffice(CFG) {
   box(scene, 36, 0.03, 0.12, mat(0xf5b93f, 0.9), 4, 0.085, 1.32);
   var lobbyRug = cyl(scene, 1.7, 1.7, 0.05, mat(0x44546a, 0.95), -16.2, 0.045, 2.6, 40);
   cyl(scene, 1.42, 1.42, 0.05, mat(0x55677f, 0.95), -16.2, 0.095, 2.6, 40);
-  cyl(scene, 2.3, 2.3, 0.05, mat(0x44546a, 0.95), -22.4, 0.045, 0, 40);
-  cyl(scene, 1.95, 1.95, 0.05, mat(0x55677f, 0.95), -22.4, 0.095, 0, 40);
+  cyl(scene, 2.3, 2.3, 0.05, mat(0x44546a, 0.95), -18.2, 0.045, -1.6, 40);
+  cyl(scene, 1.95, 1.95, 0.05, mat(0x55677f, 0.95), -18.2, 0.095, -1.6, 40);
 
   /* ================= Walls ================= */
   var H = 3.4, T = 0.18;
@@ -353,12 +353,14 @@ export function startOffice(CFG) {
   /* outer walls with real window openings; lobby band extends 4m west */
   wallWithOpenings('north', -22.2, 22.2);
   wallWithOpenings('south', -22.2, 22.2);
-  wallWithOpenings('east', -12.2, 12.2);
-  wallWithOpenings('west', -12.2, -4);
-  wallWithOpenings('west', 4, 12.2);
-  wallWithOpenings('wingNorth', -26.2, -21.9);
-  wallWithOpenings('wingSouth', -26.2, -21.9);
-  wallWithOpenings('wingFront', -4.2, 4.2, [{ at: 0, w: 2.2, h: 2.42, y: 1.21 }]);
+  wallWithOpenings('west', -12.2, 12.2, [{ at: 0, w: 2.2, h: 2.42, y: 1.21 }]);
+  /* east wall: solid either side of the hallway opening into the
+     meeting wing (reception restored original; meeting moved east) */
+  wall(22, -7.2, T, 10.0, WALL, 'back'); wall(22, 7.2, T, 10.0, WALL, 'back');
+  box(scene, T, H - 2.7, 4.4, mat(WALL, 0.92), 22, 2.7 + (H - 2.7) / 2, 0).userData.wallKind = 'back';
+  wallWithOpenings('meetingNorth', 22, 27.4);
+  wallWithOpenings('meetingSouth', 22, 27.4);
+  wallWithOpenings('meetingEast', -2.2, 2.2);
   WINDOW_OPENINGS.forEach(realWindow);
   /* hallway walls with door gaps (door width 1.7 at each room centre) */
   function hallWall(z) {
@@ -418,12 +420,12 @@ export function startOffice(CFG) {
        exterior frame/opening exactly matches interior centre/size. */
     function facadeWall(wallName, from, to, extraGaps) {
       var line = WALL_LINES[wallName];
-      var out = wallName === 'north' || wallName === 'wingNorth' ? -0.12
-        : wallName === 'south' || wallName === 'wingSouth' ? 0.12
-        : wallName === 'east' ? 0.12 : -0.12;
-      var ry = wallName === 'north' || wallName === 'wingNorth' ? Math.PI
-        : wallName === 'south' || wallName === 'wingSouth' ? 0
-        : wallName === 'east' ? Math.PI / 2 : -Math.PI / 2;
+      var out = wallName === 'north' || wallName === 'meetingNorth' ? -0.12
+        : wallName === 'south' || wallName === 'meetingSouth' ? 0.12
+        : wallName === 'meetingEast' ? 0.12 : -0.12;
+      var ry = wallName === 'north' || wallName === 'meetingNorth' ? Math.PI
+        : wallName === 'south' || wallName === 'meetingSouth' ? 0
+        : wallName === 'meetingEast' ? Math.PI / 2 : -Math.PI / 2;
       var ops = WINDOW_OPENINGS.filter(function (o) { return o.wall === wallName; })
         .concat(extraGaps || []).sort(function (a, b) { return a.at - b.at; });
       var cur = from;
@@ -443,21 +445,20 @@ export function startOffice(CFG) {
     }
     facadeWall('north', -22.2, 22.2);
     facadeWall('south', -22.2, 22.2);
-    facadeWall('east', -12.2, 12.2);
-    facadeWall('west', -12.2, -4);
-    facadeWall('west', 4, 12.2);
-    facadeWall('wingNorth', -26.2, -21.9);
-    facadeWall('wingSouth', -26.2, -21.9);
-    facadeWall('wingFront', -4.2, 4.2, [{ at: 0, w: 2.2, h: 2.42, y: 1.21 }]);
+    facadeWall('west', -12.2, 12.2, [{ at: 0, w: 2.2, h: 2.42, y: 1.21 }]);
+    facadeWall('meetingNorth', 22, 27.4);
+    facadeWall('meetingSouth', 22, 27.4);
+    facadeWall('meetingEast', -2.2, 2.2);
     /* parapet rim around the open top */
     box(scene, 44.7, 0.18, 0.34, mat(0x8a7f68, 0.8), 0, 3.46, -12).userData.topHide = true;
     box(scene, 44.7, 0.18, 0.34, mat(0x8a7f68, 0.8), 0, 3.46, 12).userData.topHide = true;
     box(scene, 0.34, 0.18, 8.7, mat(0x8a7f68, 0.8), -22, 3.46, -8).userData.topHide = true;
     box(scene, 0.34, 0.18, 8.7, mat(0x8a7f68, 0.8), -22, 3.46, 8).userData.topHide = true;
-    box(scene, 0.34, 0.18, 8.7, mat(0x8a7f68, 0.8), -26, 3.46, 0).userData.topHide = true;
-    box(scene, 4.4, 0.18, 0.34, mat(0x8a7f68, 0.8), -24, 3.46, -4).userData.topHide = true;
-    box(scene, 4.4, 0.18, 0.34, mat(0x8a7f68, 0.8), -24, 3.46, 4).userData.topHide = true;
+    box(scene, 5.6, 0.18, 0.34, mat(0x8a7f68, 0.8), 24.7, 3.46, -2.2).userData.topHide = true;
+    box(scene, 5.6, 0.18, 0.34, mat(0x8a7f68, 0.8), 24.7, 3.46, 2.2).userData.topHide = true;
+    box(scene, 0.34, 0.18, 4.7, mat(0x8a7f68, 0.8), 27.4, 3.46, 0).userData.topHide = true;
     box(scene, 0.34, 0.18, 24.7, mat(0x8a7f68, 0.8), 22, 3.46, 0).userData.topHide = true;
+    box(scene, 0.34, 0.18, 24.7, mat(0x8a7f68, 0.8), -22, 3.46, 0).userData.topHide = true;
   })();
 
   /* ================= Animated doors =================
@@ -1362,7 +1363,7 @@ export function startOffice(CFG) {
     glass.userData.wallKind = 'front';
     box(scene, 1.27, 2.54, 0.05, mat(TRIM, 0.45, 0.4), a.cx + 1.62, 1.27, a.side * 2 - a.side * 0.08).userData.wallKind = 'front';
     /* floating room sign for Top View, near the door so it never covers the agent */
-    cameraUnit(g, 3.95, 2.55, 4.35, Math.atan2(-3.95, -7.55), 'CAM \u00b7 ' + a.project);
+    cameraUnit(g, 3.95, 2.85, 4.35, Math.atan2(-3.95, -7.55), 'CAM \u00b7 ' + a.project);
     roomTopSign(g, a.project, stateLabel(a), a.accent, -2.35, 2.55, 3.55, a.id);
     return g;
   }
@@ -1619,7 +1620,7 @@ export function startOffice(CFG) {
     plant(g, 3.85, 4.3, 0.9); localCollider(cx, 1, 3.85, 4.3, 0.6, 0.6);
     plane(scene, 2.9, 0.74, signPlane('Rest Room', 'Done \u00b7 Idle \u00b7 Breaks', '#4d7c6f', 2.9, 0.74), cx, 2.86, 1.86, Math.PI);
     box(scene, 3.02, 0.86, 0.06, mat(TRIM, 0.5, 0.3), cx, 2.86, 1.9);
-    cameraUnit(g, 3.95, 2.55, 4.35, Math.atan2(-3.95, -7.55), 'CAM \u00b7 Rest Room');
+    cameraUnit(g, 3.95, 2.85, 4.35, Math.atan2(-3.95, -7.55), 'CAM \u00b7 Rest Room');
     roomTopSign(g, 'Rest Room', 'Done \u00b7 Idle', '#4d7c6f', -1.5, 2.55, 3.55, null);
   })();
 
@@ -1722,7 +1723,7 @@ export function startOffice(CFG) {
     box(g, 0.52, 0.04, 4.4, mat(OAK, 0.55), -4.14, 0.47, 0.9).userData.topKeep = true;
     rbox(g, 0.14, 0.1, 1.7, 0.04, mat(0x14171c, 0.5), -4.14, 0.55, 0.9).userData.topKeep = true; /* soundbar */
     localCollider(cx, 1, -4.14, 0.9, 0.7, 4.55);
-    cameraUnit(g, 3.95, 2.55, 4.35, Math.atan2(-3.95, -7.55), 'CAM \u00b7 ' + OWNER_OFFICE_LABEL);
+    cameraUnit(g, 3.95, 2.85, 4.35, Math.atan2(-3.95, -7.55), 'CAM \u00b7 ' + OWNER_OFFICE_LABEL);
     roomTopSign(g, OWNER_OFFICE_LABEL, OWNER.title, '#f5b93f', 0.6, 2.55, 3.9, null);
     /* gold ring marking where an agent waits for permission (world 17.5, 8.0) */
     permissionRing = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.56, 36),
@@ -1752,10 +1753,10 @@ export function startOffice(CFG) {
       ctx.fillText(DATA_LABEL, w / 2, 432);
       ctx.textAlign = 'left';
     });
-    box(g, 0.09, 1.45, 2.95, mat(TRIM, 0.5, 0.3), -25.86, 2.05, 2.55);
-    plane(g, 2.8, 1.32, texMat(signTex, true), -25.8, 2.05, 2.55, Math.PI / 2);
+    box(g, 0.09, 1.45, 2.95, mat(TRIM, 0.5, 0.3), -21.86, 2.05, 2.6);
+    plane(g, 2.8, 1.32, texMat(signTex, true), -21.8, 2.05, 2.6, Math.PI / 2);
     /* reception desk (north side, facing south-east) */
-    var rd = new THREE.Group(); rd.position.set(-24.2, 0, 2.55); rd.rotation.y = Math.PI / 2; g.add(rd);
+    var rd = new THREE.Group(); rd.position.set(-20.3, 0, 2.6); rd.rotation.y = Math.PI / 2; g.add(rd);
     rbox(rd, 2.6, 1.08, 0.95, 0.06, mat(0x2b3242, 0.7), 0, 0.54, 0);
     rbox(rd, 2.8, 0.08, 1.1, 0.03, mat(OAK, 0.5), 0, 1.12, 0);
     box(rd, 2.2, 0.5, 0.05, mat(0xf5b93f, 0.6), 0, 0.62, 0.5);
@@ -1766,8 +1767,8 @@ export function startOffice(CFG) {
     rbox(rd, 0.11, 0.045, 0.17, 0.02, mat(0x23272e, 0.55), -0.05, 1.19, -0.3);
     rbox(rd, 0.11, 0.045, 0.17, 0.02, mat(0x23272e, 0.55), 1.15, 1.19, -0.3);
     plant(rd, 0, 0.28, 0.36, 1.16);
-    addCollider(-24.2, 2.55, 1.25, 2.9);
-    officeChair(g, -25.25, 3.2, Math.PI / 2, 0x374151); addCollider(-25.25, 3.2, 0.7, 0.7);
+    addCollider(-20.3, 2.6, 1.25, 2.9);
+    officeChair(g, -21.1, 3.35, Math.PI / 2, 0x374151); addCollider(-21.1, 3.35, 0.7, 0.7);
     /* Receptionist: elegant, professional, master at greetings.
        Seated behind the desk facing the entrance/lobby (east). */
     (function receptionist() {
@@ -1800,31 +1801,48 @@ export function startOffice(CFG) {
       var skirt = cyl(an.body, 0.24, 0.34, 0.42, mat(0x27324a, 0.7), 0, 0.42, 0.02);
       skirt.scale.z = 0.85;
       /* desk phone she answers between greetings */
-      rbox(g, 0.34, 0.07, 0.26, 0.02, mat(0x1c2129, 0.5), -23.95, 1.2, 3.35);
-      box(g, 0.3, 0.05, 0.07, mat(0x2b3242, 0.5), -23.95, 1.26, 3.24);
+      rbox(g, 0.34, 0.07, 0.26, 0.02, mat(0x1c2129, 0.5), -20.05, 1.2, 3.4);
+      box(g, 0.3, 0.05, 0.07, mat(0x2b3242, 0.5), -20.05, 1.26, 3.29);
       addCollider(RECEPTIONIST.x, RECEPTIONIST.z, 0.8, 0.8);
     })();
-    /* spacious waiting area in the lengthened reception wing */
-    sofa(g, -22.4, -3.05, 0, 0x44546a, 3.0); addCollider(-22.4, -3.05, 3.2, 1.1);
-    rbox(g, 1.4, 0.07, 0.75, 0.02, mat(OAK, 0.55), -22.4, 0.44, -2.05);
-    box(g, 1.15, 0.4, 0.5, mat(CHARCOAL, 0.6), -22.4, 0.2, -2.05); addCollider(-22.4, -2.05, 1.5, 0.85);
-    plant(g, -25.35, -3.35, 1.15); addCollider(-25.35, -3.35, 0.6, 0.6);
+    /* north waiting corner (meeting room moved east; lobby open again) */
+    sofa(g, -18.2, -2.85, 0, 0x44546a, 3.0); addCollider(-18.2, -2.85, 3.2, 1.1);
+    rbox(g, 1.4, 0.07, 0.75, 0.02, mat(OAK, 0.55), -18.2, 0.44, -1.85);
+    box(g, 1.15, 0.4, 0.5, mat(CHARCOAL, 0.6), -18.2, 0.2, -1.85); addCollider(-18.2, -1.85, 1.5, 0.85);
+    plant(g, -21.3, -3.35, 1.15); addCollider(-21.3, -3.35, 0.6, 0.6);
     plant(g, -19.7, 3.45, 1.05); addCollider(-19.7, 3.45, 0.6, 0.6);
     /* waiting sofas in the centre lobby */
     sofa(g, -16.2, 3.35, Math.PI, 0x44546a, 3.0); addCollider(-16.2, 3.35, 3.2, 1.1);
-    /* ===== Meeting Room (enlarged, fully enclosed, animated door) =====
-       Interior x[-18.9,-14.1] (4.8m) z[-3.91,0.31] (4.22m) — was a
-       5.0 x 2.45m open glass strip with chairs 0.35m from the walls.
-       North = canteen partition, east = lobby partition, new west
-       wall, new south glass partition with blinds + animated door
-       (centre x=-15.0, swings inward). Table 2.8x1.3, six chairs,
-       >=0.88m walkway on every side. Plan: MEETING_ROOM_PLAN. */
+    /* ===== Meeting Room (east wing, fully enclosed, animated door) =====
+       Moved out of reception (restored original) to a new wing at the
+       hallway end. Interior x[22.49,27.29] (4.8m) z[-2.11,2.11]
+       (4.22m) = 20.3m2. Glass west partition with animated door
+       (centre z=0, swings inward), real windows north/south/east,
+       table 2.8x1.3, six chairs, >=0.88m walkways. */
     (function meeting() {
       var glassM = new THREE.MeshLambertMaterial({ color: 0xbfe0f2, transparent: true, opacity: 0.32, side: THREE.DoubleSide });
-      /* west wall (solid, full height) */
-      wall(-19.0, -1.8, T, 4.4, WALL, 'partition');
-      /* accent panel inside west wall + whiteboard */
-      box(g, 0.06, 3.4, 4.3, mat(0x51606f, 0.92), -18.88, 1.7, -1.8).userData.wallKind = 'back';
+      /* glass west partition x=22.4: segments either side of door */
+      [[-2.11, -0.5], [0.5, 2.11]].forEach(function (seg) {
+        var wdt = seg[1] - seg[0], cz = (seg[0] + seg[1]) / 2;
+        var gp = plane(g, wdt, 2.42, glassM, 22.4, 1.21, cz, Math.PI / 2); gp.userData.topKeep = true;
+        box(g, 0.1, 0.98, wdt, mat(WALL, 0.92), 22.4, 2.91, cz).userData.topHide = true;
+        addCollider(22.4, cz, 0.16, wdt);
+        for (var bi = 0; bi < 4; bi++)
+          box(g, 0.03, 0.09, wdt - 0.15, mat(0xe8e2d4, 0.85), 22.46, 2.28 - bi * 0.17, cz).userData.topKeep = true;
+      });
+      [-2.11, -1.3, -0.5, 0.5, 1.3, 2.11].forEach(function (pz) {
+        box(g, 0.12, 2.5, 0.09, mat(TRIM, 0.5, 0.4), 22.4, 1.25, pz).userData.topKeep = true;
+      });
+      box(g, 0.12, 0.1, 4.3, mat(TRIM, 0.5, 0.4), 22.4, 2.47, 0).userData.topKeep = true;
+      box(g, 0.1, 0.98, 1.0, mat(WALL, 0.92), 22.4, 2.91, 0).userData.topHide = true;
+      /* animated door: hinge south jamb, swings inward (east) */
+      animatedDoor('meeting', 22.4, 0.5, 1.0, -1.6, OAK,
+        { baseRy: -Math.PI / 2, cx: 22.4, cz: 0, trigger: 1.5 });
+      /* name board outside in the hallway, beside the door */
+      plane(scene, 1.9, 0.48, signPlane('Meeting Room', 'Reviews \u00b7 Decisions', '#51606f', 1.9, 0.48),
+        22.32, 2.0, -1.35, -Math.PI / 2);
+      /* accent panel + whiteboard on north wall west end */
+      box(g, 1.7, 3.4, 0.06, mat(0x51606f, 0.92), 23.35, 1.7, -2.08).userData.wallKind = 'back';
       var wbTex = canvasTex(760, 520, function (ctx, w, h) {
         ctx.fillStyle = '#fbfaf7'; ctx.fillRect(0, 0, w, h);
         ctx.fillStyle = '#51606f'; ctx.fillRect(0, 0, w, 14);
@@ -1837,43 +1855,22 @@ export function startOffice(CFG) {
           ctx.fillStyle = col; ctx.fillRect(520 + i * 68, 90, 56, 56);
         });
       });
-      box(g, 0.07, 1.5, 2.2, mat(STEEL, 0.4, 0.6), -18.82, 1.85, -1.8).userData.topKeep = true;
-      plane(g, 2.05, 1.36, texMat(wbTex, false), -18.78, 1.85, -1.8, Math.PI / 2).userData.topKeep = true;
-      /* south glass partition z=0.4: segments either side of the door
-         opening x[-15.5,-14.5], framed posts, header, blinds */
-      [[-19.0, -15.5], [-14.5, -14.09]].forEach(function (seg) {
-        var wdt = seg[1] - seg[0], cx = (seg[0] + seg[1]) / 2;
-        var gp = plane(g, wdt, 2.42, glassM, cx, 1.21, 0.4); gp.userData.topKeep = true;
-        box(g, wdt, 0.98, 0.1, mat(WALL, 0.92), cx, 2.91, 0.4).userData.topHide = true;
-        addCollider(cx, 0.4, wdt, 0.16);
-        for (var bi = 0; bi < 4; bi++)
-          box(g, wdt - 0.15, 0.09, 0.03, mat(0xe8e2d4, 0.85), cx, 2.28 - bi * 0.17, 0.34).userData.topKeep = true;
-      });
-      [-19.0, -17.25, -15.5, -14.5, -14.12].forEach(function (px) {
-        box(g, 0.09, 2.5, 0.12, mat(TRIM, 0.5, 0.4), px, 1.25, 0.4).userData.topKeep = true;
-      });
-      box(g, 4.98, 0.1, 0.12, mat(TRIM, 0.5, 0.4), -16.5, 2.47, 0.4).userData.topKeep = true;
-      /* header above the door opening */
-      box(g, 1.0, 0.98, 0.1, mat(WALL, 0.92), -15.0, 2.91, 0.4).userData.topHide = true;
-      /* animated door: hinge east jamb, swings inward (north) */
-      animatedDoor('meeting', -14.5, 0.4, 1.0, -1.75, OAK);
-      /* name board outside, beside the door */
-      plane(scene, 1.9, 0.48, signPlane('Meeting Room', 'Reviews \u00b7 Decisions', '#51606f', 1.9, 0.48),
-        -16.9, 2.0, 0.47, 0);
+      box(g, 1.5, 1.1, 0.07, mat(STEEL, 0.4, 0.6), 23.35, 1.9, -2.04).userData.topKeep = true;
+      plane(g, 1.38, 0.98, texMat(wbTex, false), 23.35, 1.9, -2.0).userData.topKeep = true;
       /* rug + table + six chairs at exact seat anchors */
-      rbox(g, 3.9, 0.03, 2.9, 0.01, mat(0x5b6b7d, 0.98), -16.5, 0.06, -1.8);
-      rbox(g, 2.8, 0.08, 1.3, 0.03, mat(OAK, 0.5), -16.5, 0.75, -1.8);
-      [-17.7, -15.3].forEach(function (lx) { box(g, 0.09, 0.72, 1.1, mat(CHARCOAL, 0.5, 0.4), lx, 0.37, -1.8); });
-      addCollider(-16.5, -1.8, 2.9, 1.4);
-      [-17.5, -16.5, -15.5].forEach(function (lx) {
-        officeChair(g, lx, -0.85, Math.PI, 0x374151); addCollider(lx, -0.85, 0.65, 0.65);
-        officeChair(g, lx, -2.75, 0, 0x374151); addCollider(lx, -2.75, 0.65, 0.65);
+      rbox(g, 3.9, 0.03, 2.9, 0.01, mat(0x5b6b7d, 0.98), 24.89, 0.06, 0);
+      rbox(g, 2.8, 0.08, 1.3, 0.03, mat(OAK, 0.5), 24.89, 0.75, 0);
+      [23.69, 26.09].forEach(function (lx) { box(g, 0.09, 0.72, 1.1, mat(CHARCOAL, 0.5, 0.4), lx, 0.37, 0); });
+      addCollider(24.89, 0, 2.9, 1.4);
+      [23.89, 24.89, 25.89].forEach(function (lx) {
+        officeChair(g, lx, 0.95, Math.PI, 0x374151); addCollider(lx, 0.95, 0.65, 0.65);
+        officeChair(g, lx, -0.95, 0, 0x374151); addCollider(lx, -0.95, 0.65, 0.65);
       });
-      laptop(g, -16.5, 0.8, -1.5, 0, '#51606f', 'Meeting', true);
-      laptop(g, -16.5, 0.8, -2.1, Math.PI, '#51606f', 'Meeting', true);
-      cyl(g, 0.05, 0.044, 0.11, mat(0xf5b93f, 0.5), -15.7, 0.85, -1.45);
-      cyl(g, 0.05, 0.044, 0.11, mat(0x2a7f8f, 0.5), -17.3, 0.85, -2.15);
-      /* wall screen flat/straight on north wall + flanking windows */
+      laptop(g, 24.89, 0.8, 0.3, 0, '#51606f', 'Meeting', true);
+      laptop(g, 24.89, 0.8, -0.3, Math.PI, '#51606f', 'Meeting', true);
+      cyl(g, 0.05, 0.044, 0.11, mat(0xf5b93f, 0.5), 25.69, 0.85, 0.35);
+      cyl(g, 0.05, 0.044, 0.11, mat(0x2a7f8f, 0.5), 24.09, 0.85, -0.35);
+      /* wall screen flat/straight on east wall, art panels flanking */
       var meetTex = canvasTex(900, 500, function (ctx, w, h) {
         ctx.fillStyle = '#10151d'; ctx.fillRect(0, 0, w, h);
         ctx.fillStyle = '#51606f'; ctx.fillRect(0, 0, w, 84);
@@ -1884,20 +1881,19 @@ export function startOffice(CFG) {
         wrapText(ctx, (CFG.meetingLines && CFG.meetingLines[0]) || 'Agents meet here for real reviews.', 36, 250, w - 72, 46, 2);
         wrapText(ctx, (CFG.meetingLines && CFG.meetingLines[1]) || '', 36, 360, w - 72, 46, 2);
       });
-      wallScreen(g, 2.55, 1.42, texMat(meetTex, true), -16.5, 2.08, -3.8, 0, true);
-      [-18.35, -14.65].forEach(function (ax) {
-        box(g, 1.0, 1.7, 0.06, mat(TRIM, 0.5, 0.4), ax, 1.95, -3.88).userData.topKeep = true;
-        plane(g, 0.88, 1.58, signPlane('Focus', 'Review \u00b7 Decide \u00b7 Ship', '#51606f', 0.88, 1.58), ax, 1.95, -3.84).userData.topKeep = true;
+      wallScreen(g, 2.55, 1.42, texMat(meetTex, true), 27.28, 2.08, 0, -Math.PI / 2, true);
+      [-1.75, 1.75].forEach(function (az) {
+        box(g, 0.06, 1.7, 0.62, mat(TRIM, 0.5, 0.4), 27.32, 1.95, az).userData.topKeep = true;
+        plane(g, 0.52, 1.58, signPlane('Focus', 'Review \u00b7 Decide \u00b7 Ship', '#51606f', 0.52, 1.58), 27.28, 1.95, az, -Math.PI / 2).userData.topKeep = true;
       });
-      /* credenza on west wall south end (clear of door swing + lanes),
-         plant NW corner, pendants over the table */
-      rbox(g, 0.42, 0.62, 1.5, 0.03, mat(0x2b3442, 0.6), -18.62, 0.33, -0.15);
-      box(g, 0.46, 0.04, 1.54, mat(OAK, 0.55), -18.62, 0.66, -0.15);
-      addCollider(-18.62, -0.15, 0.55, 1.6);
-      plant(g, -18.5, -3.5, 1.0); addCollider(-18.5, -3.5, 0.55, 0.55);
-      pendant(g, -17.3, -1.8, 0x51606f); pendant(g, -15.7, -1.8, 0x51606f);
-      roomTopSign(g, 'Meeting Room', 'Reviews \u00b7 Decisions', '#51606f', -16.5, 3.15, -1.8, null, 4.6);
-      cameraUnit(g, -14.45, 2.55, -0.05, Math.atan2(-2.05, -1.75), 'CAM \u00b7 Meeting');
+      /* credenza south wall west end, plant NE corner, pendants */
+      rbox(g, 1.5, 0.62, 0.42, 0.03, mat(0x2b3442, 0.6), 23.3, 0.33, 1.82);
+      box(g, 1.54, 0.04, 0.46, mat(OAK, 0.55), 23.3, 0.66, 1.82);
+      addCollider(23.3, 1.82, 1.6, 0.55);
+      plant(g, 26.85, -1.7, 1.0); addCollider(26.85, -1.7, 0.55, 0.55);
+      pendant(g, 24.1, 0, 0x51606f); pendant(g, 25.7, 0, 0x51606f);
+      roomTopSign(g, 'Meeting Room', 'Reviews \u00b7 Decisions', '#51606f', 24.89, 3.15, 0, null, 4.6);
+      cameraUnit(g, 26.95, 2.85, 1.75, Math.atan2(-2.1, -1.75), 'CAM \u00b7 Meeting');
     })();
     /* canteen + research doors share the animated-door system:
        1.0m panel centred in each 1.7m gap, glass sidelights filling
@@ -1945,15 +1941,15 @@ export function startOffice(CFG) {
         { baseRy: -Math.PI / 2, cx: -14, cz: 0.5, glass: true, trigger: 1.5 });
       animatedDoor('lobby-b', -14, -1.0, 1.0, -1.6, OAK,
         { baseRy: Math.PI / 2, cx: -14, cz: -0.5, glass: true, trigger: 1.5 });
-      /* main office entrance: glass double door, west wall x=-26 */
+      /* main office entrance: glass double door, west wall x=-22 */
       [-1.13, 1.13].forEach(function (cz) {
-        box(scene, 0.14, 2.5, 0.1, mat(TRIM, 0.45, 0.4), -26, 1.25, cz).userData.topKeep = true;
+        box(scene, 0.14, 2.5, 0.1, mat(TRIM, 0.45, 0.4), -22, 1.25, cz).userData.topKeep = true;
       });
-      box(scene, 0.14, 0.12, 2.36, mat(TRIM, 0.45, 0.4), -26, 2.48, 0).userData.topKeep = true;
-      animatedDoor('entrance-a', -26, 1.1, 1.1, -1.6, OAK,
-        { baseRy: -Math.PI / 2, cx: -26, cz: 0.55, glass: true, trigger: 1.9 });
-      animatedDoor('entrance-b', -26, -1.1, 1.1, 1.6, OAK,
-        { baseRy: Math.PI / 2, cx: -26, cz: -0.55, glass: true, trigger: 1.9 });
+      box(scene, 0.14, 0.12, 2.36, mat(TRIM, 0.45, 0.4), -22, 2.48, 0).userData.topKeep = true;
+      animatedDoor('entrance-a', -22, 1.1, 1.1, -1.6, OAK,
+        { baseRy: -Math.PI / 2, cx: -22, cz: 0.55, glass: true, trigger: 1.9 });
+      animatedDoor('entrance-b', -22, -1.1, 1.1, 1.6, OAK,
+        { baseRy: Math.PI / 2, cx: -22, cz: -0.55, glass: true, trigger: 1.9 });
     })();
     rbox(g, 1.4, 0.07, 0.75, 0.02, mat(OAK, 0.55), -16.2, 0.44, 2.15);
     box(g, 1.15, 0.4, 0.5, mat(CHARCOAL, 0.6), -16.2, 0.2, 2.15); addCollider(-16.2, 2.15, 1.5, 0.85);
@@ -1982,8 +1978,8 @@ export function startOffice(CFG) {
     var clock = cyl(g, 0.42, 0.42, 0.06, mat(TRIM, 0.5), -15.6, 2.65, -11.86);
     clock.rotation.x = Math.PI / 2;
     plane(g, 0.8, 0.8, texMat(clockTex, false), -15.6, 2.65, -11.82);
-    cameraUnit(scene, -14.6, 2.55, 3.6, Math.atan2(-4.4, -4.6), 'CAM \u00b7 Lobby');
-    cameraUnit(scene, 21.4, 2.7, 0, -Math.PI / 2, 'CAM \u00b7 Hallway');
+    cameraUnit(scene, -14.6, 2.85, 3.6, Math.atan2(-4.4, -4.6), 'CAM \u00b7 Lobby');
+    cameraUnit(scene, 21.7, 2.9, 0, -Math.PI / 2, 'CAM \u00b7 Hallway');
     roomTopSign(scene, 'Lobby', 'Reception', '#f5b93f', -13.6, 3.6, 0, null, 5.0);
     var pl = new THREE.PointLight(0xfff1da, 18, 19, 1.9); pl.position.set(-20, 3.0, 0); scene.add(pl);
   })();
@@ -2074,7 +2070,7 @@ export function startOffice(CFG) {
     vendingMachine(g, 3.42, -2.5, -Math.PI / 2);
     addCollider(-14.58, -10.5, 0.85, 1.2);
     plant(g, -3.5, 3.4, 1.0); addCollider(-21.5, -4.6, 0.6, 0.6);
-    cameraUnit(g, 3.5, 2.55, 3.5, Math.atan2(-3.5, -7), 'CAM \u00b7 Canteen');
+    cameraUnit(g, 3.5, 2.85, 3.5, Math.atan2(-3.5, -7), 'CAM \u00b7 Canteen');
     roomTopSign(g, 'Canteen', 'Vending machine', '#e0a458', -2.7, 2.55, 3.1, null, 5.6);
     plane(scene, 2.2, 0.56, signPlane('Canteen', 'Tea \u00b7 Snacks', '#c2703d', 2.2, 0.56), -20.45, 2.62, -3.86, 0);
   })();
@@ -2161,7 +2157,7 @@ export function startOffice(CFG) {
     });
     pendant(g, -1.2, 0.3, 0x2a7f8f); pendant(g, 1.2, 0.3, 0x2a7f8f);
     plant(g, -3.45, 3.4, 1.05); addCollider(-14.55, 4.6, 0.6, 0.6);
-    cameraUnit(g, 3.5, 2.55, 3.5, Math.atan2(-3.5, -7), 'CAM \u00b7 Research');
+    cameraUnit(g, 3.5, 2.85, 3.5, Math.atan2(-3.5, -7), 'CAM \u00b7 Research');
     roomTopSign(g, 'Research Room', 'Whiteboard \u00b7 Books', '#2a7f8f', -2.7, 2.55, 3.1, null, 5.6);
     plane(scene, 2.4, 0.56, signPlane('Research Room', 'Ideas \u00b7 Tests \u00b7 Proof', '#2a7f8f', 2.4, 0.56), -18, 2.62, 3.86, Math.PI);
   })();
@@ -2171,32 +2167,32 @@ export function startOffice(CFG) {
      Roads sit in the gaps between plots; footpaths separate road from plot.
      South road z[16,23] · North road z[-24,-17] · West road x[-38,-31] ·
      East road x[35,42]. Lane centrelines: south z=17.75 / 21.25,
-     east x=36.75 / 40.25. Moving cars stay inside their road segment and
+     east x=42.75 / 46.25. Moving cars stay inside their road segment and
      never enter junction squares, plots, parking or footpaths. */
   var CITY = {
-    roads: [ {n:'south',x1:-38,x2:64,z1:16,z2:23}, {n:'north',x1:-38,x2:42,z1:-24,z2:-17},
-             {n:'west',x1:-38,x2:-31,z1:-24,z2:23}, {n:'east',x1:35,x2:42,z1:-24,z2:44} ],
-    footpaths: [ {x1:-38,x2:42,z1:14.8,z2:16}, {x1:-38,x2:42,z1:23,z2:24.2},
-                 {x1:-38,x2:42,z1:-17,z2:-15.8}, {x1:-38,x2:42,z1:-25.2,z2:-24},
+    roads: [ {n:'south',x1:-38,x2:64,z1:16,z2:23}, {n:'north',x1:-38,x2:48,z1:-24,z2:-17},
+             {n:'west',x1:-38,x2:-31,z1:-24,z2:23}, {n:'east',x1:41,x2:48,z1:-24,z2:44} ],
+    footpaths: [ {x1:-38,x2:48,z1:14.8,z2:16}, {x1:-38,x2:48,z1:23,z2:24.2},
+                 {x1:-38,x2:48,z1:-17,z2:-15.8}, {x1:-38,x2:48,z1:-25.2,z2:-24},
                  {x1:-31,x2:-29.8,z1:-24,z2:23}, {x1:-39.2,x2:-38,z1:-24,z2:23},
-                 {x1:33.8,x2:35,z1:-24,z2:23}, {x1:42,x2:43.2,z1:-24,z2:23} ],
-    plots: [ {n:'ViHQ',x1:-29.8,x2:33.8,z1:-15.8,z2:14.8},
+                 {x1:39.8,x2:41,z1:-24,z2:23}, {x1:48,x2:49.2,z1:-24,z2:23} ],
+    plots: [ {n:'ViHQ',x1:-29.8,x2:39.8,z1:-15.8,z2:14.8},
              {n:'park',x1:-29.5,x2:-8.5,z1:25,z2:42},
              {n:'towerN1',x1:-26.5,x2:-7.5,z1:-42.5,z2:-26.5},
              {n:'towerN2',x1:-6,x2:14,z1:-43,z2:-27},
              {n:'towerN3',x1:15.5,x2:32.5,z1:-42.5,z2:-26.5},
              {n:'towerW1',x1:-57,x2:-40,z1:-15,z2:3},
              {n:'towerW2',x1:-56.5,x2:-40.5,z1:6,z2:22},
-             {n:'towerE1',x1:43.5,x2:61.5,z1:-16.5,z2:0.5},
-             {n:'towerE2',x1:44,x2:61,z1:26,z2:42},
+             {n:'towerE1',x1:49.5,x2:67.5,z1:-16.5,z2:0.5},
+             {n:'towerE2',x1:50,x2:67,z1:26,z2:42},
              {n:'towerS1',x1:-4,x2:16,z1:26,z2:43},
              {n:'towerS2',x1:16.5,x2:33.5,z1:26.5,z2:43.5} ],
-    lanes: [ {axis:'x',at:17.75,dir:1,min:-29,max:33}, {axis:'x',at:21.25,dir:-1,min:-29,max:33},
-             {axis:'z',at:36.75,dir:-1,min:-15,max:14}, {axis:'z',at:40.25,dir:1,min:-15,max:14} ],
+    lanes: [ {axis:'x',at:17.75,dir:1,min:-29,max:39}, {axis:'x',at:21.25,dir:-1,min:-29,max:39},
+             {axis:'z',at:42.75,dir:-1,min:-15,max:14}, {axis:'z',at:46.25,dir:1,min:-15,max:14} ],
     bays: [], heights: { ground:-0.30, plot:-0.22, road:-0.16, parking:-0.14,
       footpath:-0.10, marking:-0.11, floor:0.02, rug:0.07 }
   };
-  for (var bi = 0; bi < 6; bi++) CITY.bays.push({ x1:24, x2:33, z1:-10.5 + bi * 3.5, z2:-7 + bi * 3.5 });
+  for (var bi = 0; bi < 6; bi++) CITY.bays.push({ x1:30, x2:39, z1:-10.5 + bi * 3.5, z2:-7 + bi * 3.5 });
   CITY.bays.push({ x1:-29, x2:-24.5, z1:5.4, z2:9.0 }); /* owner bay */
   function rectsOverlap(a, b) { return a.x1 < b.x2 && b.x1 < a.x2 && a.z1 < b.z2 && b.z1 < a.z2; }
   window.__cityPlanCheck = function () {
@@ -2229,9 +2225,9 @@ export function startOffice(CFG) {
   (function exterior() {
     /* entrance steps + pathway to the west lobby door */
     [0, 1, 2].forEach(function (i) {
-      box(scene, 0.55, 0.14, 3.6, mat(0xcfc8b8, 0.9), -26.55 - i * 0.5, 0.02 - i * 0.045, 0);
+      box(scene, 0.55, 0.14, 3.6, mat(0xcfc8b8, 0.9), -22.55 - i * 0.5, 0.02 - i * 0.045, 0);
     });
-    box(scene, 3.4, 0.06, 3.4, mat(0xd8d2c4, 0.95), -28.3, -0.13, 0);
+    box(scene, 5.2, 0.06, 3.4, mat(0xd8d2c4, 0.95), -25.4, -0.13, 0);
     /* HQ sign: freestanding by the path + on the west wall */
     var hqTex = canvasTex(760, 300, function (ctx, w, h) {
       ctx.fillStyle = '#141a24'; ctx.fillRect(0, 0, w, h);
@@ -2241,10 +2237,10 @@ export function startOffice(CFG) {
       ctx.fillStyle = '#c9d5e5'; ctx.font = '600 44px Arial';
       ctx.fillText('Agent Office', w / 2, 228); ctx.textAlign = 'left';
     });
-    [-1.15, 1.15].forEach(function (dz) { cyl(scene, 0.06, 0.06, 1.5, mat(CHARCOAL, 0.5, 0.5), -28.6, 0.55, 3.6 + dz); });
-    box(scene, 0.12, 1.15, 2.9, mat(TRIM, 0.5), -28.6, 1.75, 3.6);
-    plane(scene, 2.75, 1.05, texMat(hqTex, true), -28.68, 1.75, 3.6, -Math.PI / 2);
-    plane(scene, 3.4, 1.3, texMat(hqTex, true), -26.16, 2.9, 0, -Math.PI / 2);
+    [-1.15, 1.15].forEach(function (dz) { cyl(scene, 0.06, 0.06, 1.5, mat(CHARCOAL, 0.5, 0.5), -24.6, 0.55, 3.6 + dz); });
+    box(scene, 0.12, 1.15, 2.9, mat(TRIM, 0.5), -24.6, 1.75, 3.6);
+    plane(scene, 2.75, 1.05, texMat(hqTex, true), -24.68, 1.75, 3.6, -Math.PI / 2);
+    plane(scene, 3.4, 1.3, texMat(hqTex, true), -22.16, 2.9, 0, -Math.PI / 2);
     /* parking bays east + street edge south */
     var parkTex = canvasTex(512, 1024, function (ctx, w, h) {
       ctx.fillStyle = '#3c434c'; ctx.fillRect(0, 0, w, h);
@@ -2255,7 +2251,7 @@ export function startOffice(CFG) {
       ctx.beginPath(); ctx.moveTo(30, 30); ctx.lineTo(30, h - 30); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(w - 30, 30); ctx.lineTo(w - 30, h - 30); ctx.stroke();
     });
-    box(scene, 9, 0.06, 21, new THREE.MeshLambertMaterial({ map: parkTex }), 28.5, -0.17, 0);
+    box(scene, 9, 0.06, 21, new THREE.MeshLambertMaterial({ map: parkTex }), 34.5, -0.17, 0);
     var streetTex = canvasTex(1024, 128, function (ctx, w, h) {
       ctx.fillStyle = '#343a42'; ctx.fillRect(0, 0, w, h);
       ctx.fillStyle = '#f5d76e';
@@ -2290,7 +2286,7 @@ export function startOffice(CFG) {
     }
     [[-27, -9, 1.1], [-27, 12.2, 0.9], [-15, -14.9, 1.15], [-3, -14.9, 1.0], [9, -14.9, 1.1],
      [20, -14.9, 1.0], [-15, 13.8, 0.85], [2, 13.8, 0.9], [16, 13.8, 0.85], [26, -13.2, 1.0], [26, 13.2, 0.95],
-     [-28.5, -13.5, 0.95], [31.5, -13.2, 0.9], [31.5, 13.2, 0.9]
+     [-28.5, -13.5, 0.95], [37.5, -13.2, 0.9], [37.5, 13.2, 0.9]
     ].forEach(function (t) { tree(t[0], t[1], t[2]); });
 
     /* ---- cars: moving traffic, parked agent cars, owner premium car ---- */
@@ -2355,7 +2351,7 @@ export function startOffice(CFG) {
     bayNames.forEach(function (name, i) {
       var z = -8.75 + i * 3.5;
       var car = makeCar(trafficColors[(i * 3) % trafficColors.length], i % 2 === 0, false);
-      car.position.set(28.5, -0.14, z);
+      car.position.set(34.5, -0.14, z);
       car.rotation.y = Math.PI;
       scene.add(car);
       var labelTex = canvasTex(420, 96, function (ctx, w, h) {
@@ -2364,9 +2360,9 @@ export function startOffice(CFG) {
         ctx.fillStyle = '#ffffff'; ctx.font = '700 40px Arial'; ctx.textAlign = 'center';
         ctx.fillText(name, w / 2, 62); ctx.textAlign = 'left';
       });
-      var sign = plane(scene, 2.5, 0.57, texMat(labelTex, false), 24.55, 0.55, z, -Math.PI / 2);
+      var sign = plane(scene, 2.5, 0.57, texMat(labelTex, false), 30.55, 0.55, z, -Math.PI / 2);
       sign.rotation.x = -0.18;
-      cyl(scene, 0.035, 0.035, 0.55, mat(CHARCOAL, 0.5, 0.5), 24.6, 0.12, z);
+      cyl(scene, 0.035, 0.035, 0.55, mat(CHARCOAL, 0.5, 0.5), 30.6, 0.12, z);
     });
     /* Owner premium car in the reserved bay near the entrance */
     box(scene, 4.5, 0.06, 3.6, mat(0x3c434c, 0.95), -26.75, -0.17, 7.2);
@@ -2409,28 +2405,28 @@ export function startOffice(CFG) {
       return m;
     }
     /* north street, west + east side streets (main road already south) */
-    roadPlane(80, 7, 2, -20.5, false);
-    box(scene, 80, 0.08, 1.2, mat(0xb9b2a2, 0.95), 2, -0.14, -16.4);
-    box(scene, 80, 0.08, 1.2, mat(0xb9b2a2, 0.95), 2, -0.14, -24.6);
+    roadPlane(86, 7, 5, -20.5, false);
+    box(scene, 86, 0.08, 1.2, mat(0xb9b2a2, 0.95), 5, -0.14, -16.4);
+    box(scene, 86, 0.08, 1.2, mat(0xb9b2a2, 0.95), 5, -0.14, -24.6);
     roadPlane(47, 7, -34.5, -0.5, true);
     box(scene, 1.2, 0.08, 47, mat(0xb9b2a2, 0.95), -30.4, -0.14, -0.5);
     box(scene, 1.2, 0.08, 47, mat(0xb9b2a2, 0.95), -38.6, -0.14, -0.5);
-    roadPlane(68, 7, 38.5, 10, true);
-    box(scene, 1.2, 0.08, 68, mat(0xb9b2a2, 0.95), 34.4, -0.14, 10);
-    box(scene, 1.2, 0.08, 68, mat(0xb9b2a2, 0.95), 42.6, -0.14, 10);
+    roadPlane(68, 7, 44.5, 10, true);
+    box(scene, 1.2, 0.08, 68, mat(0xb9b2a2, 0.95), 40.4, -0.14, 10);
+    box(scene, 1.2, 0.08, 68, mat(0xb9b2a2, 0.95), 48.6, -0.14, 10);
     box(scene, 102, 0.08, 1.2, mat(0xb9b2a2, 0.95), 13, -0.14, 23.6);
     /* junction: zebra crossings where east street meets the main road */
     for (var zi = 0; zi < 6; zi++) {
-      box(scene, 2.6, 0.03, 0.55, mat(0xf3f4f6, 0.9), 33.2, -0.125, 16.8 + zi * 1.08);
-      box(scene, 0.55, 0.03, 2.6, mat(0xf3f4f6, 0.9), 35.8 + zi * 1.08, -0.125, 14.6);
+      box(scene, 2.6, 0.03, 0.55, mat(0xf3f4f6, 0.9), 39.2, -0.125, 16.8 + zi * 1.08);
+      box(scene, 0.55, 0.03, 2.6, mat(0xf3f4f6, 0.9), 41.8 + zi * 1.08, -0.125, 14.6);
       box(scene, 2.6, 0.03, 0.55, mat(0xf3f4f6, 0.9), -29.6, -0.125, 16.8 + zi * 1.08);
     }
     /* traffic light at the junction */
-    cyl(scene, 0.06, 0.08, 3.6, mat(0x374151, 0.5, 0.5), 34.4, 1.7, 15.4);
-    box(scene, 0.34, 0.95, 0.3, mat(0x1c1f26, 0.6), 34.4, 3.63, 15.4);
+    cyl(scene, 0.06, 0.08, 3.6, mat(0x374151, 0.5, 0.5), 40.4, 1.7, 15.4);
+    box(scene, 0.34, 0.95, 0.3, mat(0x1c1f26, 0.6), 40.4, 3.63, 15.4);
     window.__trafficMats = [0xef4444, 0xf59e0b, 0x22c55e].map(function (c, i) {
       var m = new THREE.MeshLambertMaterial({ color: c, emissive: c, emissiveIntensity: i === 2 ? 1.6 : 0.12 });
-      sph(scene, 0.1, m, 34.4, 3.93 - i * 0.3, 15.58);
+      sph(scene, 0.1, m, 40.4, 3.93 - i * 0.3, 15.58);
       return m;
     });
     /* ===== Proper four-way crossroads at east x south roads =====
@@ -2449,19 +2445,19 @@ export function startOffice(CFG) {
       });
       list.push(mats);
     }
-    trafficLight(42.6, 15.4, Math.PI, window.__lightsNS);
-    trafficLight(34.4, 23.6, 0, window.__lightsNS);
-    trafficLight(42.6, 23.6, Math.PI, window.__lightsEW);
+    trafficLight(48.6, 15.4, Math.PI, window.__lightsNS);
+    trafficLight(40.4, 23.6, 0, window.__lightsNS);
+    trafficLight(48.6, 23.6, Math.PI, window.__lightsEW);
     for (var zi2 = 0; zi2 < 6; zi2++) {
       /* east arm zebra + south arm zebra (west + north arms above) */
-      box(scene, 2.6, 0.03, 0.55, mat(0xf3f4f6, 0.9), 43.8, -0.125, 16.8 + zi2 * 1.08);
-      box(scene, 0.55, 0.03, 2.6, mat(0xf3f4f6, 0.9), 35.8 + zi2 * 1.08, -0.125, 24.6);
+      box(scene, 2.6, 0.03, 0.55, mat(0xf3f4f6, 0.9), 49.8, -0.125, 16.8 + zi2 * 1.08);
+      box(scene, 0.55, 0.03, 2.6, mat(0xf3f4f6, 0.9), 41.8 + zi2 * 1.08, -0.125, 24.6);
     }
     /* stop lines */
-    box(scene, 0.45, 0.03, 3.2, mat(0xffffff, 0.9), 32.6, -0.125, 17.75);
-    box(scene, 0.45, 0.03, 3.2, mat(0xffffff, 0.9), 44.4, -0.125, 21.25);
-    box(scene, 3.2, 0.03, 0.45, mat(0xffffff, 0.9), 40.25, -0.125, 13.8);
-    box(scene, 3.2, 0.03, 0.45, mat(0xffffff, 0.9), 36.75, -0.125, 25.4);
+    box(scene, 0.45, 0.03, 3.2, mat(0xffffff, 0.9), 38.6, -0.125, 17.75);
+    box(scene, 0.45, 0.03, 3.2, mat(0xffffff, 0.9), 50.4, -0.125, 21.25);
+    box(scene, 3.2, 0.03, 0.45, mat(0xffffff, 0.9), 46.25, -0.125, 13.8);
+    box(scene, 3.2, 0.03, 0.45, mat(0xffffff, 0.9), 42.75, -0.125, 25.4);
     /* lane arrows */
     function laneArrow(x, z, yaw) {
       var g = new THREE.Group(); g.position.set(x, -0.12, z); g.rotation.y = yaw; scene.add(g);
@@ -2469,12 +2465,12 @@ export function startOffice(CFG) {
       var tip = cyl(g, 0.02, 0.52, 0.03, mat(0xffffff, 0.9), 0.75, 0, 0, 3);
       tip.rotation.y = Math.PI / 2;
     }
-    laneArrow(29.5, 17.75, 0); laneArrow(47.5, 21.25, Math.PI);
-    laneArrow(40.25, 10.5, Math.PI / 2); laneArrow(36.75, 28.5, -Math.PI / 2);
+    laneArrow(35.5, 17.75, 0); laneArrow(53.5, 21.25, Math.PI);
+    laneArrow(46.25, 10.5, Math.PI / 2); laneArrow(42.75, 28.5, -Math.PI / 2);
     /* kerb ramps at the four corners */
-    [[34.4, 15.4], [42.6, 15.4], [34.4, 23.6], [42.6, 23.6]].forEach(function (c) {
+    [[40.4, 15.4], [48.6, 15.4], [40.4, 23.6], [48.6, 23.6]].forEach(function (c) {
       var ramp = box(scene, 1.1, 0.07, 1.1, mat(0xcac2ae, 0.95), c[0], -0.13, c[1]);
-      ramp.rotation.z = c[0] < 38 ? 0.1 : -0.1;
+      ramp.rotation.z = c[0] < 44 ? 0.1 : -0.1;
       ramp.rotation.x = c[1] < 19 ? -0.1 : 0.1;
     });
     /* turning cars: eastbound approach -> left-turn arc -> northbound lane.
@@ -2483,12 +2479,12 @@ export function startOffice(CFG) {
     window.__turnCars = [];
     (function turningCars() {
       var pts = [];
-      for (var x = 24; x <= 34.25; x += 1.25) pts.push({ x: x, z: 17.75 });
+      for (var x = 30; x <= 40.25; x += 1.25) pts.push({ x: x, z: 17.75 });
       for (var ai = 1; ai <= 10; ai++) {
         var ang = Math.PI / 2 * (1 - ai / 10);
-        pts.push({ x: 34.25 + 2.5 * Math.cos(ang), z: 15.25 + 2.5 * Math.sin(ang) });
+        pts.push({ x: 40.25 + 2.5 * Math.cos(ang), z: 15.25 + 2.5 * Math.sin(ang) });
       }
-      for (var z = 13.75; z >= -16; z -= 1.5) pts.push({ x: 36.75, z: z });
+      for (var z = 13.75; z >= -16; z -= 1.5) pts.push({ x: 42.75, z: z });
       var cum = [0];
       for (var pi = 1; pi < pts.length; pi++)
         cum.push(cum[pi - 1] + Math.hypot(pts[pi].x - pts[pi - 1].x, pts[pi].z - pts[pi - 1].z));
@@ -2534,10 +2530,10 @@ export function startOffice(CFG) {
       rbox(scene, hg[2], 0.55, hg[3], 0.18, mat(0x357a40, 0.95), hg[0], 0.12, hg[1]);
     });
     /* entrance canopy over the west lobby door */
-    box(scene, 2.2, 0.14, 4.6, mat(0x2b3442, 0.5, 0.4), -27.1, 2.95, 0);
-    box(scene, 2.2, 0.07, 4.6, mat(0xf5b93f, 0.5, 0.4), -27.1, 2.85, 0);
+    box(scene, 2.2, 0.14, 4.6, mat(0x2b3442, 0.5, 0.4), -23.1, 2.95, 0);
+    box(scene, 2.2, 0.07, 4.6, mat(0xf5b93f, 0.5, 0.4), -23.1, 2.85, 0);
     [-2.0, 2.0].forEach(function (dz) {
-      cyl(scene, 0.05, 0.05, 2.9, mat(STEEL, 0.4, 0.6), -28.05, 1.45, dz);
+      cyl(scene, 0.05, 0.05, 2.9, mat(STEEL, 0.4, 0.6), -24.05, 1.45, dz);
     });
     /* varied neighbouring buildings, each on its own plot with setback */
     function tower(x, z, wdt, dep, hgt, style) {
@@ -2598,8 +2594,8 @@ export function startOffice(CFG) {
     tower(24, -34.5, 13, 12, 27, 'white');
     tower(-48.5, -6, 13, 14, 17, 'brick');
     tower(-48.5, 14, 12, 12, 12, 'stone');
-    tower(52.5, -8, 14, 13, 22, 'glass');
-    tower(52.5, 34, 13, 12, 15, 'white');
+    tower(58.5, -8, 14, 13, 22, 'glass');
+    tower(58.5, 34, 13, 12, 15, 'white');
     tower(6, 34.5, 16, 12, 18, 'stone');
     tower(25, 35, 13, 12, 13, 'brick');
     /* distant city silhouette ring + soft clouds */
@@ -2704,7 +2700,7 @@ export function startOffice(CFG) {
   var topBlend = 1;
   var camAnim = null;
   var topFitted = true;
-  var topCam = { target: new THREE.Vector3(0, 0, 0), azimuth: 1.38, elevation: 0.84, dist: 62 };
+  var topCam = { target: new THREE.Vector3(2.4, 0, 0), azimuth: 1.38, elevation: 0.96, dist: 68 };
   var topVel = { az: 0, el: 0 };
   var topZoomVel = 0, lastTap = null, pendingPick = null;
   var topWallMeshes = [], topHideMeshes = [];
@@ -2720,7 +2716,7 @@ export function startOffice(CFG) {
   function movePlayer(dx, dz) {
     if (!collides(player.x + dx, player.z)) player.x += dx;
     if (!collides(player.x, player.z + dz)) player.z += dz;
-    player.x = Math.max(-28.6, Math.min(21.55, player.x));
+    player.x = Math.max(-24.6, Math.min(26.9, player.x));
     player.z = Math.max(-11.55, Math.min(11.55, player.z));
   }
 
@@ -3014,8 +3010,8 @@ export function startOffice(CFG) {
       else teleport(-18, 1.4, Math.PI, 'Research Room');
     });
     placeRow('Meeting Room', 'Reviews \u00b7 Decisions', '#51606f', function () {
-      if (viewMode === 'top') { closeRooms(); focusTop(-16.5, -1.8, 'Meeting Room'); }
-      else teleport(-15.0, 1.6, 0, 'Meeting Room');
+      if (viewMode === 'top') { closeRooms(); focusTop(24.89, 0, 'Meeting Room'); }
+      else teleport(21.2, 0, 0, 'Meeting Room');
     });
     placeRow('Lobby', 'Reception', '#f5b93f', function () {
       if (viewMode === 'top') { closeRooms(); focusTop(-18, 0, 'Lobby'); }
@@ -3471,7 +3467,7 @@ export function startOffice(CFG) {
     var left = -1 + 2 * ins.left / w, right = 1 - 2 * ins.right / w;
     var bottom = -1 + 2 * ins.bottom / h, top = 1 - 2 * ins.top / h;
     var corners = [];
-    [-27.6, 23.6].forEach(function (x) { [-13.6, 13.6].forEach(function (z) {
+    [-23.6, 28.9].forEach(function (x) { [-13.6, 13.6].forEach(function (z) {
       corners.push(new THREE.Vector3(x, 0, z));
       corners.push(new THREE.Vector3(x, TOP_WALL_HEIGHT, z));
     }); });
@@ -3499,12 +3495,12 @@ export function startOffice(CFG) {
   function resetTopView(animateIt) {
     var portrait = window.innerHeight >= window.innerWidth;
     topCam.azimuth = portrait ? Math.PI / 2 : 0.42;
-    topCam.elevation = portrait ? 0.95 : 0.86;
-    topCam.target.set(0, 0, 0);
+    topCam.elevation = portrait ? 1.0 : 0.92;
+    topCam.target.set(2.4, 0, 0);
     topCam.dist = 62;
     applyCenterShift(62);
     topCam.dist = fitTopDist();
-    topCam.target.set(0, 0, 0);
+    topCam.target.set(2.4, 0, 0);
     applyCenterShift(topCam.dist);
     topCam.dist = fitTopDist();
     lastFitDist = topCam.dist;
@@ -3517,7 +3513,7 @@ export function startOffice(CFG) {
     topVel.az = 0; topVel.el = 0;
     topCam.azimuth += step;
     if (topFitted) {
-      topCam.target.set(0, 0, 0);
+      topCam.target.set(2.4, 0, 0);
       applyCenterShift(topCam.dist);
       topCam.dist = fitTopDist();
       lastFitDist = topCam.dist;
@@ -3890,11 +3886,11 @@ export function startOffice(CFG) {
     if (an.activity === 'research') return [{ x: -15.6, z: 5.8 }, { x: -18, z: 5.2 },
       { x: -18, z: 2.7 }, { x: -16.2, z: 1.55 }, { x: -14, z: 0 }];
     if (an.activity === 'meeting') {
-      /* out through the animated door: behind-chair lane, east
-         corridor for north seats, doorway centre, lobby lane */
-      if (pos.z < -1.8) return [{ x: pos.x, z: -3.45 }, { x: -14.6, z: -3.45 },
-        { x: -14.6, z: -0.55 }, { x: -15.0, z: -0.55 }, { x: -15.0, z: 1.15 }, { x: -14, z: 0 }];
-      return [{ x: pos.x, z: -0.13 }, { x: -15.0, z: -0.13 }, { x: -15.0, z: 1.15 }, { x: -14, z: 0 }];
+      /* out through the animated door: behind-chair lane to the west
+         corridor, doorway centre, hallway */
+      var laneZ = pos.z < 0 ? -1.62 : 1.62;
+      return [{ x: pos.x, z: laneZ }, { x: 23.0, z: laneZ },
+        { x: 23.0, z: 0 }, { x: 21.6, z: 0 }];
     }
     if (pos.x < -14) return [{ x: -16.2, z: 1.55 }, { x: -14, z: 0 }];
     var cxs = [-9.5, -0.5, 8.5, 17.5];
@@ -3919,14 +3915,11 @@ export function startOffice(CFG) {
       return [{ x: -14, z: 0 }, { x: -16.2, z: 1.55 }, { x: -18, z: 2.7 }, { x: -18, z: 5.2 },
               { x: -15.6, z: 5.8 }, { x: -15.6, z: seat.z }, end];
     if (zone === 'meeting') {
-      /* through the animated door (approach lane -> doorway centre ->
-         inside), then behind-chair lane; north seats via the east
-         corridor and north lane, never across the table */
-      var doorIn = [{ x: -14, z: 0 }, { x: -14.6, z: 1.15 }, { x: -15.0, z: 1.15 },
-                    { x: -15.0, z: 0.4 }, { x: -15.0, z: -0.55 }];
-      if (seat.z < -1.8) return doorIn.concat([{ x: -14.6, z: -0.55 },
-        { x: -14.6, z: -3.45 }, { x: seat.x, z: -3.45 }, end]);
-      return doorIn.concat([{ x: -15.0, z: -0.13 }, { x: seat.x, z: -0.13 }, end]);
+      /* hallway east -> animated door -> west corridor -> behind-chair
+         lane, never across the table, never through reception */
+      var laneZ = seat.z < 0 ? -1.62 : 1.62;
+      return [{ x: 21.6, z: 0 }, { x: 23.0, z: 0 }, { x: 23.0, z: laneZ },
+              { x: seat.x, z: laneZ }, end];
     }
     /* lobby sofa: around the coffee table, never through it */
     var aroundX = seat.x < -16.2 ? -17.6 : -14.8;
@@ -4835,7 +4828,7 @@ export function startOffice(CFG) {
         }
         if (topFitted && (Math.abs(topCam.azimuth - lastFitAz) > 0.002 || Math.abs(topCam.elevation - lastFitEl) > 0.002)) {
           lastFitAz = topCam.azimuth; lastFitEl = topCam.elevation;
-          topCam.target.set(0, 0, 0);
+          topCam.target.set(2.4, 0, 0);
           applyCenterShift(topCam.dist);
           topCam.dist = fitTopDist();
           lastFitDist = topCam.dist;

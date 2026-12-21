@@ -516,3 +516,61 @@ test("scaling: empty room at default size becomes play area, converts back", asy
   const docs = readFileSync(new URL("../docs/OFFICE-SCALING.md", import.meta.url), "utf8");
   assert.match(docs, /second floor/i); assert.match(docs, /play area/i);
 });
+
+test("research books: agent faces shelf front, page flips over top, tall shelf", async () => {
+  const { BOOKSHELF, BOOK_PAGE, RESEARCH_SHELVES, RESEARCH_SPOTS,
+    researchShelfYaw, bookPageFlipAngle, bookPageBottomEdge,
+    FULL_WALL_HEIGHT, WINDOW_OPENINGS } = await import("../src/office-life.js");
+  const { readFileSync } = await import("node:fs");
+  // (1) facing: forward = (sin yaw, cos yaw) must point at the shelf
+  // face centre from every standing spot incl. sideways offsets.
+  for (let i = 0; i < RESEARCH_SHELVES.length; i++) {
+    const s = RESEARCH_SHELVES[i];
+    for (const off of [-0.45, 0, 0.45]) {
+      const spot = { x: s.cx + off, z: 10.75 };
+      const yaw = researchShelfYaw(spot, i);
+      const fwd = { x: Math.sin(yaw), z: Math.cos(yaw) };
+      const to = { x: s.cx - spot.x, z: s.faceZ - spot.z };
+      const len = Math.hypot(to.x, to.z);
+      const dot = (fwd.x * to.x + fwd.z * to.z) / len;
+      assert.ok(dot > 0.9999, `shelf ${i} off ${off} dot ${dot}`); // dead-on
+      assert.ok(fwd.z > 0.8, "faces +z toward shelf, never away");
+    }
+    assert.equal(RESEARCH_SPOTS.shelves[i].yaw,
+      researchShelfYaw(RESEARCH_SPOTS.shelves[i], i));
+  }
+  // engine holds that facing on standing arrival + uses shelfYaw
+  const engine = readFileSync(new URL("../src/engine.js", import.meta.url), "utf8");
+  assert.match(engine, /walk\(shelf, true, shelfYaw/);
+  assert.match(engine, /an\.faceYawWorld = w\.dest\.seatYaw/);
+  assert.match(engine, /turnAgentToward\(an, an\.faceYawWorld, dt\)/);
+  assert.doesNotMatch(engine, /walk\(shelf, true, 0,/);
+  // (2) page flip pivot is the TOP edge; bottom edge arcs up/over it
+  assert.equal(BOOK_PAGE.flipAxis, "x");
+  assert.equal(BOOK_PAGE.pivotY, BOOK_PAGE.height / 2);   // top, not bottom
+  assert.equal(BOOK_PAGE.meshOffsetY, -BOOK_PAGE.height / 2);
+  assert.equal(bookPageFlipAngle(0), 0);
+  assert.ok(Math.abs(bookPageFlipAngle(1) - BOOK_PAGE.flipTo) < 1e-9);
+  const start = bookPageBottomEdge(0);
+  const mid = bookPageBottomEdge(bookPageFlipAngle(0.5));
+  const end = bookPageBottomEdge(bookPageFlipAngle(1));
+  assert.ok(Math.abs(start.y - (-BOOK_PAGE.height / 2)) < 1e-9 && start.z === 0);
+  assert.ok(mid.y > start.y && mid.z < -0.2, "bottom edge lifts toward reader");
+  assert.ok(end.y > BOOK_PAGE.pivotY, "page ends above the top pivot (flipped over top)");
+  assert.match(engine, /page\.position\.set\(0\.115, BOOK_PAGE\.pivotY/);
+  assert.match(engine, /an\.bookPage\.rotation\.x = turn < 0\.22 \? bookPageFlipAngle/);
+  assert.doesNotMatch(engine, /bookPage\.rotation\.y = turn/);
+  // (3) shelf height matched to raised walls, more rows, clear of window
+  assert.equal(BOOKSHELF.height, 3.0);
+  assert.ok(BOOKSHELF.height > 1.9 && BOOKSHELF.rows === 7);
+  assert.ok(BOOKSHELF.height < FULL_WALL_HEIGHT);
+  assert.ok(Math.abs(BOOKSHELF.ceilingGap - 0.4) < 1e-9);
+  const win = WINDOW_OPENINGS.find(w => w.wall === "south" && w.at === -18);
+  for (const s of RESEARCH_SHELVES) {
+    const gap = Math.abs(s.cx - win.at) - (BOOKSHELF.width + win.w) / 2;
+    assert.ok(gap > 0.5, `shelf/window gap ${gap}`); // no window overlap
+    assert.ok(s.cz + BOOKSHELF.depth / 2 <= 12, "inside south wall");
+  }
+  assert.match(engine, /BOOKSHELF\.height \/ 2/);
+  assert.match(engine, /lvl < BOOKSHELF\.rows/);
+});

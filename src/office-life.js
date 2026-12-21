@@ -689,11 +689,63 @@ export function windowAlignmentIssues() {
 // a book, read standing, put it back, try 1-3 books, take the best to
 // the research desk), sometimes laptop research, sometimes whiteboard.
 // The book prop exists only while carrying/reading and is returned.
+// Bookshelf standard, matched to the raised walls: full walk/CCTV wall
+// is FULL_WALL_HEIGHT (3.4m), so shelves stand 3.0m tall (0.4m clear
+// below the ceiling) with 7 book rows — not the old 1.9m/4-row shelf.
+// Same footprint as before, so windows/boards/doors stay clear.
+export const BOOKSHELF = {
+  width: 1.5, depth: 0.34, height: 3.0, rows: 7,
+  wallHeight: FULL_WALL_HEIGHT, ceilingGap: FULL_WALL_HEIGHT - 3.0,
+};
+// Research shelves: centre + front face (world). The shelf front faces
+// -z into the room; the agent stands south of it (z 10.75) and must
+// face +z, squarely at the shelf face, while scanning/pulling/reading/
+// returning. Yaw convention (engine): forward = (sin yaw, cos yaw).
+export const RESEARCH_SHELVES = [
+  { cx: -15.3, cz: 11.62, faceZ: 11.62 - BOOKSHELF.depth / 2 },
+  { cx: -20.7, cz: 11.62, faceZ: 11.62 - BOOKSHELF.depth / 2 },
+];
+export function yawFacing(from, to) {
+  return Math.atan2(to.x - from.x, to.z - from.z);
+}
+// Exact facing yaw for an agent standing at `spot` in front of shelf
+// `shelfIndex` (spot may be offset sideways so researchers never
+// overlap): aim at the shelf face centre, never away from it.
+export function researchShelfYaw(spot, shelfIndex) {
+  const s = RESEARCH_SHELVES[shelfIndex];
+  return yawFacing(spot, { x: s.cx, z: s.faceZ });
+}
 export const RESEARCH_SPOTS = {
-  shelves: [{ x: -15.3, z: 10.75, yaw: 0 }, { x: -20.7, z: 10.75, yaw: 0 }],
+  shelves: RESEARCH_SHELVES.map((s, i) => {
+    const spot = { x: s.cx, z: 10.75 };
+    return { ...spot, yaw: researchShelfYaw(spot, i) };
+  }),
   whiteboard: { x: -14.75, z: 8.4, yaw: Math.PI / 2 },
   laneZ: 9.7, eastLaneX: -15.6,
 };
+// Book page flip: pivot on the TOP edge of the page (like turning a
+// page over the top), never the bottom/spine centre. The page mesh
+// hangs below the pivot; flipping rotates about x so the bottom edge
+// lifts up and over the top edge toward the reader (-z in book space).
+export const BOOK_PAGE = {
+  width: 0.23, height: 0.33,
+  pivotY: 0.33 / 2,          // top edge of the page
+  meshOffsetY: -0.33 / 2,    // page body hangs below the pivot
+  flipAxis: "x", flipFrom: 0, flipTo: 2.75,
+};
+export function bookPageFlipAngle(progress) {
+  const p = Math.max(0, Math.min(1, progress));
+  const eased = p * p * (3 - 2 * p); // smoothstep, natural page turn
+  return BOOK_PAGE.flipFrom + (BOOK_PAGE.flipTo - BOOK_PAGE.flipFrom) * eased;
+}
+// Bottom-edge position of the flipping page in book space (pivot at
+// origin height BOOK_PAGE.pivotY): proves the arc starts at the
+// bottom, rises over the TOP pivot and ends above/behind it.
+export function bookPageBottomEdge(angle) {
+  const h = BOOK_PAGE.height;
+  return { y: BOOK_PAGE.pivotY - h * Math.cos(angle),
+           z: -h * Math.sin(angle) };
+}
 export const RESEARCH_KIND_WEIGHTS = { books: 55, laptop: 25, whiteboard: 20 };
 export function planResearchVisit(rng = Math.random) {
   const r = rng() * 100;

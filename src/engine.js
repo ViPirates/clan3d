@@ -5,7 +5,8 @@
 import { createSeatAllocator, SEAT_CATALOGUE, WAITING_SPOTS } from './seats.js';
 import { planOffice } from './scaling.js';
 import { speechLines, tourReply, tourStops, cctvFrame, controllerVisible, reviewLines, createActivityScheduler, withCctvUnitsHidden, followCamPose, clampFollowPos, createDoorState,
-  TOP_WALL_HEIGHT, TOP_DOOR_HEIGHT, DOOR_PANEL_HEIGHT, receptionGreetings, RECEPTIONIST, WINDOW_OPENINGS, WALL_LINES, planResearchVisit, RESEARCH_SPOTS, researchBubble } from './office-life.js';
+  TOP_WALL_HEIGHT, TOP_DOOR_HEIGHT, DOOR_PANEL_HEIGHT, receptionGreetings, RECEPTIONIST, WINDOW_OPENINGS, WALL_LINES, planResearchVisit, RESEARCH_SPOTS, researchBubble,
+  BOOKSHELF, BOOK_PAGE, bookPageFlipAngle, researchShelfYaw } from './office-life.js';
 const THREE = window.THREE;
 export function startOffice(CFG) {
   'use strict';
@@ -638,14 +639,19 @@ export function startOffice(CFG) {
     cyl(g, 0.045, 0.045, 0.015, mat(CHARCOAL, 0.5, 0.5), w / 2 - 0.32, 0.775, -0.32); /* grommet */
     return g;
   }
+  /* Bookshelf matched to the raised walls: BOOKSHELF.height (3.0m,
+     0.4m below the 3.4m ceiling) with BOOKSHELF.rows (7) book rows,
+     same 1.5x0.34 footprint so windows/boards/doors stay clear. */
   function shelf(parent, x, z, ry, accentHex) {
     var g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = ry; parent.add(g);
-    box(g, 1.5, 1.9, 0.34, mat(0x3a3f47, 0.7), 0, 0.95, 0);
-    var booksTex = canvasTex(512, 640, function (ctx, w, h) {
+    box(g, BOOKSHELF.width, BOOKSHELF.height, BOOKSHELF.depth,
+      mat(0x3a3f47, 0.7), 0, BOOKSHELF.height / 2, 0);
+    var booksTex = canvasTex(512, 1024, function (ctx, w, h) {
       ctx.fillStyle = '#2c3038'; ctx.fillRect(0, 0, w, h);
       var cols = ['#b91c1c', '#1d4ed8', '#15803d', '#b45309', '#6d28d9', '#0e7c86', '#f5b93f', '#e5e7eb', '#374151'];
-      for (var lvl = 0; lvl < 4; lvl++) {
-        var shelfY = h - 24 - lvl * 152;
+      var rowH = (h - 48) / BOOKSHELF.rows;
+      for (var lvl = 0; lvl < BOOKSHELF.rows; lvl++) {
+        var shelfY = h - 24 - lvl * rowH;
         ctx.fillStyle = '#8a6238'; ctx.fillRect(14, shelfY, w - 28, 14);
         var bx = 26, seed = lvl * 137 + 41;
         while (bx < w - 60) {
@@ -660,8 +666,11 @@ export function startOffice(CFG) {
         }
       }
     });
-    plane(g, 1.38, 1.78, texMat(booksTex, false), 0, 0.95, 0.18);
-    box(g, 0.34, 0.1, 0.24, mat(accentHex, 0.7), 0.42, 1.98, 0);
+    plane(g, BOOKSHELF.width - 0.12, BOOKSHELF.height - 0.12,
+      texMat(booksTex, false), 0, BOOKSHELF.height / 2, BOOKSHELF.depth / 2 + 0.01);
+    /* accent top trim inside the shelf height, never above it */
+    box(g, BOOKSHELF.width, 0.08, BOOKSHELF.depth + 0.04,
+      mat(accentHex, 0.7), 0, BOOKSHELF.height - 0.04, 0);
     return g;
   }
   /* Sofa facing +z: seat top 0.55 (matches seated hips), back cushions,
@@ -3921,6 +3930,7 @@ export function startOffice(CFG) {
     }
     an.activity = dest.activity;
     an.hasController = !!dest.controller;
+    an.faceYawWorld = null; /* new walk: facing set again on arrival */
     an.mode = 'standing';
     an.atHome = false;
     setActivityLabel(an, dest.label);
@@ -3947,8 +3957,11 @@ export function startOffice(CFG) {
         if (an.stand >= 1) { w.phase = 'walking'; an.mode = 'walking'; }
       } else if (w.phase === 'walking') {
         if (moveAlongPath(w, dt)) {
-          if (w.dest.standing) { /* waiting spot: stay standing, queueing */
+          if (w.dest.standing) { /* standing spot: face its yaw (e.g.
+               squarely at the bookshelf front) and hold that facing */
             an.mode = 'waiting'; an.stand = 1;
+            an.faceYawWorld = w.dest.seatYaw;
+            if (w.dest.seatYaw != null) turnAgentToward(an, w.dest.seatYaw, 1);
             activityWalks.splice(i, 1); an.activityWalk = null;
             if (w.onArrive) w.onArrive();
           } else { w.phase = 'sitting'; an.mode = 'sitting'; }
@@ -4056,8 +4069,13 @@ export function startOffice(CFG) {
       rbox(half, 0.26, 0.36, 0.025, 0.01, coverM, s * 0.13, 0, -0.012);
       rbox(half, 0.24, 0.34, 0.018, 0.008, pageM, s * 0.12, 0, 0.004);
     });
-    var page = new THREE.Group(); bk.add(page);
-    rbox(page, 0.23, 0.33, 0.006, 0.004, pageM, 0.115, 0, 0.016);
+    /* Flipping page pivots on its TOP edge: pivot group sits at the
+       top of the right page, page body hangs below it, and the flip
+       rotates about x so the bottom edge lifts up and over the top. */
+    var page = new THREE.Group();
+    page.position.set(0.115, BOOK_PAGE.pivotY, 0.016); bk.add(page);
+    rbox(page, BOOK_PAGE.width, BOOK_PAGE.height, 0.006, 0.004, pageM,
+      0, BOOK_PAGE.meshOffsetY, 0);
     an.book = bk; an.bookPage = page;
     return bk;
   }
@@ -4069,6 +4087,9 @@ export function startOffice(CFG) {
     else { bk.position.set(0, 0.98, 0.44); bk.rotation.x = -0.55; }
   }
   function researchPath(from, to) {
+    /* already at the shelf (next book): stay put facing the shelf,
+       never walk away south and turn back to it */
+    if (Math.hypot(from.x - to.x, from.z - to.z) < 0.12) return [to];
     var laneZ = RESEARCH_SPOTS.laneZ, eastX = RESEARCH_SPOTS.eastLaneX;
     if (to.z > 9.5) { /* to a shelf */
       return from.z > 8 ? [{ x: from.x, z: laneZ }, { x: to.x, z: laneZ }, to]
@@ -4121,9 +4142,12 @@ export function startOffice(CFG) {
     var shelfBase = RESEARCH_SPOTS.shelves[plan.shelf];
     var offset = ((Math.abs(an.seed || 0) % 3) - 1) * 0.45; /* no shelf overlap */
     var shelf = { x: shelfBase.x + offset, z: shelfBase.z };
+    /* face the shelf FRONT squarely while scanning/pulling/reading/
+       returning — exact yaw from this spot to the shelf face centre */
+    var shelfYaw = researchShelfYaw(shelf, plan.shelf);
     var bookNo = 0;
     var browse = function () {
-      walk(shelf, true, 0, function () {
+      walk(shelf, true, shelfYaw, function () {
         an.researchPose = 'scan'; bubble('scan');
         later(plan.scanSec, function () {
           setBook(an, 'carry'); an.researchPose = 'read-stand'; bubble('pull', 4);
@@ -4142,7 +4166,7 @@ export function startOffice(CFG) {
                   later(plan.readDeskSec, function () {
                     bubble('return-book', 5); setBook(an, 'carry');
                     an.researchPose = 'carry';
-                    walk(shelf, true, 0, function () {
+                    walk(shelf, true, shelfYaw, function () {
                       setBook(an, 'hidden'); an.researchPose = null;
                       walk({ x: seat.x, z: seat.z }, false, seat.yaw, function () {});
                     });
@@ -4418,6 +4442,10 @@ export function startOffice(CFG) {
       var a = an.agent;
       var walking = an.mode === 'walking' || an.mode === 'returning';
       var waiting = an.mode === 'waiting';
+      /* standing at a spot (bookshelf/whiteboard/queue): keep facing
+         its yaw the whole time, never drift or turn away */
+      if (waiting && an.faceYawWorld != null)
+        turnAgentToward(an, an.faceYawWorld, dt);
       if (an.mode === 'seated') an.stand = Math.max(0, an.stand - dt / 0.5);
       var stand = an.stand;
       an.legs.forEach(function (leg) {
@@ -4543,8 +4571,13 @@ export function startOffice(CFG) {
       }
       if (an.book && an.book.visible && an.bookPage &&
           (an.researchPose === 'read-stand' || an.researchPose === 'read-desk')) {
+        /* page flips over its TOP edge (pivot at top, rotation.x),
+           bottom edge lifting up and over — never from the bottom */
         var turn = (t * 0.45 + Math.abs(an.seed)) % 1;
-        an.bookPage.rotation.y = turn < 0.18 ? -Math.PI * (turn / 0.18) : 0;
+        an.bookPage.rotation.x = turn < 0.22 ? bookPageFlipAngle(turn / 0.22) : 0;
+        an.bookPage.rotation.y = 0;
+      } else if (an.bookPage) {
+        an.bookPage.rotation.x = 0; an.bookPage.rotation.y = 0;
       }
       var labelY = 1.98 + topBlend * 1.12 + stand * 0.38 + Math.sin(t * 2 + an.seed) * 0.02;
       an.label.position.y = labelY;

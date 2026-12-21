@@ -45,6 +45,15 @@ failed = needs you, green = done), and commits fill the activity feed.
 See [docs/SCAN.md](docs/SCAN.md) for exactly what is read and the API budget (~14 requests,
 cached for 10 minutes).
 
+## Refresh button
+
+The HUD **Refresh** button (with last-updated time beside it) re-fetches
+real data for the current mode: GitHub owner/repo offices clear the
+10-minute session scan cache and rescan (requests used / rate remaining
+shown), live mode reconnects to the event server and waits for a fresh
+snapshot, and demo modes restart the labelled simulated state. It never
+invents fresher data than the source provides.
+
 ## Quick start
 
 ```bash

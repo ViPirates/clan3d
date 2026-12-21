@@ -11,6 +11,7 @@ import { parseLocationRoute, parseSwapInput, swapUrlFor, bookmarkletCode,
 import { demoOfficeConfig, scanToOfficeConfig, configToOfficeConfig, ownerToOfficeConfig, liveOfficeConfig, engineActivityFor, esc } from "./office-config.js";
 import { applyEvent } from "./events.js";
 import { markStaleAgents, STALE_DEFAULT_MS } from "./office-life.js";
+import { planRefresh, cacheKeysToClear, formatUpdated, refreshFeedback, REFRESH_MARKER } from "./refresh.js";
 
 window.THREE = THREE;
 const $ = (s) => document.querySelector(s);
@@ -25,10 +26,17 @@ let demoTimer = null, eventSource = null, socket = null;
 const { route: bootRoute, basePath } = parseLocationRoute(location);
 const swapOrigin = location.origin;
 const bmCode = bookmarkletCode(swapOrigin, basePath);
-console.info(ENTRY_MARKER); // direct-office entry, no landing form
+console.info(ENTRY_MARKER, REFRESH_MARKER); // direct-office entry + refresh button
 // Last owner/repo the user opened; root reopens it directly.
 const SELECTION_KEY = "clan3d.lastSelection";
 let currentMode = null; // "demo" | "owner" | "repo" | "live" | "demo-workflow"
+let currentRoute = bootRoute, currentLiveUrl = "", lastUpdatedAt = null, refreshing = false;
+function markUpdated(at = Date.now()) {
+  lastUpdatedAt = at;
+  const el = $("#clanUpdated");
+  if (el) el.textContent = formatUpdated(lastUpdatedAt);
+}
+setInterval(() => { if (lastUpdatedAt) markUpdated(lastUpdatedAt); }, 30000);
 function rememberSelection(sel) {
   try { localStorage.setItem(SELECTION_KEY, JSON.stringify(sel)); } catch {}
 }
@@ -54,6 +62,7 @@ function startDemo() {
   $("#clanFilesBtn").hidden = true; $("#clanScanBtn").hidden = true;
   $("#clanReposBtn").hidden = true; $("#clanOwnerBtn").hidden = true;
   bootOffice(demoOfficeConfig()).then(() => {
+    markUpdated();
     const script = [
       ["atlas", "meeting", "Reviewing PR #42 with Echo (demo)"], ["echo", "desk", "Applying review fixes (demo)"],
       ["nova", "desk", "Writing the provider comparison (demo)"], ["pixel", "canteen", "Coffee break (demo)"],
@@ -127,7 +136,7 @@ async function openRepo(route) {
       fetchRepoConfig(owner, repo, route.branch),
     ]);
     clanState = clan;
-    currentMode = "repo";
+    currentMode = "repo"; currentRoute = route; markUpdated();
     rememberSelection(selectionForRoute(route));
     let officeCfg = scanToOfficeConfig(clan);
     if (rawConfig) {
@@ -156,6 +165,11 @@ async function openRepo(route) {
       (clan.scan.branch && clan.scan.branch !== clan.scan.repo.defaultBranch
         ? ` · branch ${clan.scan.branch}` : "") +
       (clan.scan.fromCache ? " (session cache)" : ` · ${clan.scan.requestsUsed} API requests`));
+    if (sessionStorage.getItem("clan3d.justRefreshed")) {
+      sessionStorage.removeItem("clan3d.justRefreshed");
+      toast(refreshFeedback({ mode: "repo", ok: true,
+        requestsUsed: clan.scan.requestsUsed, rateRemaining: clan.scan.rateRemaining }));
+    }
     if (clan.scan.branchFallback)
       toast(`Branch from the URL was not found — scanned ${clan.scan.branch} instead`);
     focusRoute(route, clan);
@@ -177,7 +191,7 @@ async function openOwner(route) {
     const token = localStorage.getItem("clan3d.githubToken") || "";
     const clan = await fetchOwnerScan(route.owner, token, scanProgress);
     ownerState = clan;
-    currentMode = "owner";
+    currentMode = "owner"; currentRoute = route; markUpdated();
     rememberSelection(selectionForRoute(route));
     $("#scanOverlay").hidden = true;
     $("#clanReposBtn").hidden = false;
@@ -191,6 +205,11 @@ async function openOwner(route) {
       `${clan.roomRepos.length} rooms (most recently active)` +
       (clan.fromCache ? " · session cache" : ` · ${clan.requestsUsed} API requests`) +
       (clan.includesPrivate ? " · private included" : ""));
+    if (sessionStorage.getItem("clan3d.justRefreshed")) {
+      sessionStorage.removeItem("clan3d.justRefreshed");
+      toast(refreshFeedback({ mode: "owner", ok: true,
+        requestsUsed: clan.requestsUsed, rateRemaining: clan.rateRemaining }));
+    }
     if (clan.totalRepos > clan.listedRepos)
       toast(`Showing ${clan.listedRepos} of ${clan.totalRepos} repos (most recently pushed first)`);
   } catch (e) {
@@ -486,7 +505,7 @@ function sweepStaleAgents() {
   }
 }
 async function startLive(url) {
-  currentMode = "live";
+  currentMode = "live"; currentLiveUrl = url;
   clanState = null; ownerState = null;
   $("#clanFilesBtn").hidden = true; $("#clanScanBtn").hidden = true;
   $("#clanReposBtn").hidden = true; $("#clanOwnerBtn").hidden = true;
@@ -500,6 +519,7 @@ async function startLive(url) {
   ]);
   liveBootResolve = null;
   await bootOffice(liveOfficeConfig(eventState));
+  markUpdated();
   sweepStaleAgents();
   clearInterval(staleTimer);
   staleTimer = setInterval(sweepStaleAgents, 30000);
@@ -517,6 +537,7 @@ function startWorkflowDemo() {
   $("#clanReposBtn").hidden = true; $("#clanOwnerBtn").hidden = true;
   eventState = { agents: {}, feed: [] };
   bootOffice(liveOfficeConfig(eventState, { demo: true })).then(() => {
+    markUpdated();
     const ev = (type, agentId, extra = {}) =>
       dispatchEvent({ type, agentId, provider: "claude-code (demo)", ...extra });
     const script = [
@@ -537,19 +558,19 @@ function startWorkflowDemo() {
     toast("Simulated Claude workflow (demo) — projects, subagent, permission queue, rest seats");
   });
 }
-function connectEvents(url) {
+function connectEvents(url, onOpen) {
   stopLive();
   if (!url) return;
   try {
     if (/^wss?:\/\//.test(url)) {
       socket = new WebSocket(url);
       socket.onmessage = (m) => { try { dispatchEvent(JSON.parse(m.data)); } catch {} };
-      socket.onopen = () => toast("Live events connected (WebSocket)");
+      socket.onopen = () => { toast("Live events connected (WebSocket)"); onOpen?.(); };
       socket.onerror = () => toast("WebSocket connection failed — check the events URL");
     } else {
       eventSource = new EventSource(url);
       eventSource.onmessage = (m) => { try { dispatchEvent(JSON.parse(m.data)); } catch {} };
-      eventSource.onopen = () => toast("Live events connected (SSE)");
+      eventSource.onopen = () => { toast("Live events connected (SSE)"); onOpen?.(); };
       eventSource.onerror = () => toast("SSE connection interrupted — retrying automatically");
     }
   } catch { toast("Could not connect to that events URL"); }
@@ -647,6 +668,51 @@ function showEntryError(message, route) {
   $("#errorDemoBtn").onclick = goDemo;
 }
 
+// ---------- Refresh button: real re-fetch per mode, never fake ----------
+async function refreshOffice() {
+  if (refreshing) return;
+  const plan = planRefresh({ mode: currentMode, route: currentRoute, liveUrl: currentLiveUrl });
+  const btn = $("#clanRefreshBtn");
+  if (plan.action === "none") { toast(plan.label); return; }
+  refreshing = true;
+  btn.disabled = true; btn.classList.add("spinning"); btn.setAttribute("aria-busy", "true");
+  toast(plan.label);
+  try {
+    if (plan.action === "rescan") {
+      // Drop the 10-minute session scan cache, then reload at the same
+      // swapped URL: the office rebuilds from a fresh GitHub scan and
+      // the scan overlay shows requests used / rate remaining.
+      cacheKeysToClear(Object.keys(sessionStorage))
+        .forEach(k => sessionStorage.removeItem(k));
+      sessionStorage.setItem("clan3d.justRefreshed", String(Date.now()));
+      await new Promise(r => setTimeout(r, 350)); // let the spin show
+      location.reload();
+      return;
+    }
+    if (plan.action === "restart-demo") {
+      await new Promise(r => setTimeout(r, 350));
+      location.href = swapOrigin + basePath + "?demo=" + plan.demo;
+      return;
+    }
+    if (plan.action === "reconnect") {
+      let opened = false, snapshot = false;
+      const wait = new Promise(r => { liveBootResolve = () => { snapshot = true; r(); }; });
+      connectEvents(currentLiveUrl, () => { opened = true; });
+      await Promise.race([wait, new Promise(r => setTimeout(r, 4500))]);
+      liveBootResolve = null;
+      if (!opened && !snapshot) throw new Error("event server did not respond");
+      syncLiveAgents(); sweepStaleAgents(); markUpdated();
+      toast(refreshFeedback({ mode: "live", ok: true,
+        agents: Object.keys(eventState?.agents || {}).length }));
+    }
+  } catch (e) {
+    toast(refreshFeedback({ mode: currentMode, ok: false, error: e.message }));
+  } finally {
+    refreshing = false;
+    btn.disabled = false; btn.classList.remove("spinning"); btn.setAttribute("aria-busy", "false");
+  }
+}
+
 // ---------- Wiring + boot: straight into the office ----------
 $("#clanFilesBtn").onclick = showFiles;
 $("#clanReposBtn").onclick = showRepos;
@@ -655,6 +721,7 @@ $("#clanSettingsBtn").onclick = showSettings;
 $("#clanSearchBtn").onclick = () => showSearch();
 $("#clanHelpBtn").onclick = showHelp;
 $("#clanDemoBtn").onclick = goDemo;
+$("#clanRefreshBtn").onclick = refreshOffice;
 
 const params = new URLSearchParams(location.search);
 const liveUrl = params.get("live") || params.get("events");

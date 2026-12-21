@@ -1,0 +1,6 @@
+# Clan3D domain-swap SPA fallback (Cloudflare Pages / Netlify).
+# Static files are served first; every other path is a swapped GitHub
+# repo URL (/owner/repo/...) and must load the app, which parses the
+# path itself (src/route.js). This is what makes the pure host swap
+# work at a domain root: github.com/facebook/react -> <host>/facebook/react
+/* /index.html 200

@@ -4,12 +4,25 @@ Turn any GitHub repository or agent workflow into a **live 3D office**. Your age
 desks, walk to the research room, meet in the meeting room, take coffee in the canteen, game in
 the rest room, and walk to the owner's cabin when they need permission.
 
-**The URL trick** (like GitHub1s): append any repo to the Clan3D URL and it opens as an office —
+**The domain swap** (like `github.dev` or `gitdiagram.com`): change `github.com`
+to the Clan3D host in any repository URL — path kept exactly — and the repo
+opens as an office. Deep links work: `/tree/<branch>/<folder>` scans that
+branch, `/blob/<branch>/<file>` opens the file explorer focused on that file
+and its room, `/issues`, `/pull`, `/actions` and `/releases` open the
+matching panel. On the current GitHub Pages host the swap carries the
+project subpath:
 
 ```
-https://vipirates.github.io/clan3d/facebook/react
-https://vipirates.github.io/clan3d/?repo=facebook/react
+github.com/facebook/react                     ->  vipirates.github.io/clan3d/facebook/react
+github.com/facebook/react/blob/main/README.md ->  vipirates.github.io/clan3d/facebook/react/blob/main/README.md
 ```
+
+A bookmarklet on the landing page does the swap in one click from any
+GitHub repo page. For the pure swap with no extra segment
+(`clan3d.<tld>/facebook/react`), deploy at a domain root — free
+`pages.dev` / `vercel.app` / `netlify.app` subdomain, or a custom domain
+on GitHub Pages / Cloudflare Pages. Full guide, DNS records included:
+[docs/DOMAIN-SWAP.md](docs/DOMAIN-SWAP.md).
 
 No install, no sign-up for public repos. Clan3D **scans the whole project** from your browser —
 full file tree, README, languages and manifests — and builds the office from it: folders become
@@ -94,7 +107,11 @@ the right room with the right behaviour. A WebSocket endpoint works as well as S
 Static site, no build step. Vanilla JS modules + Three.js (CDN):
 
 ```
-index.html          landing/scan/files chrome + office HUD   404.html  Pages /owner/repo trick
+index.html          landing/scan/files chrome + office HUD
+404.html            domain-swap fallback redirect (hosts without rewrites)
+_redirects          SPA fallback for Cloudflare Pages / Netlify
+vercel.json         SPA fallback for Vercel
+src/route.js        domain-swap URL parsing (every GitHub path shape)
 src/engine.js       the office engine (genericised viewer code; all names/rooms/agents
                     come from config — see src/office-config.js)
 src/engine.css      office HUD styles          src/styles.css  Clan3D chrome styles
@@ -121,7 +138,9 @@ sdk/                JS + Python event SDKs     tests/          node:test unit te
 - [ ] Provider adapters: OpenClaw / Hermes gateway, OpenAI Agents SDK, LangGraph, CrewAI
 - [ ] GitHub App webhooks for push/PR/workflow live updates without polling
 - [ ] Office layout editor and more than 6 project rooms
-- [ ] CI workflow, vendored Three.js, custom domain for the pure domain-swap trick
+- [x] Domain-swap routing for every GitHub URL shape (see docs/DOMAIN-SWAP.md)
+- [ ] Custom domain / root subdomain for the pure swap (owner purchase + DNS)
+- [ ] CI workflow, vendored Three.js
 - [ ] Hosted version for teams
 
 ## Contributing

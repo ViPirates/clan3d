@@ -6,6 +6,20 @@
 <meta name="color-scheme" content="dark">
 <title>Clan3D — Your agent clan, live in 3D</title>
 <meta name="description" content="Clan3D scans any GitHub repo — every file, folder, language and manifest — and builds it as a live 3D office. Change the URL, walk your project.">
+<script>
+  // Domain-swap asset base: this page may be served at a deep swapped path
+  // (/owner/repo/blob/main/README.md) via an SPA rewrite, where relative
+  // asset URLs would break. Pin them to the app base: "/" at a domain
+  // root, "/<project>/" on a GitHub Pages project subpath.
+  (function () {
+    var base = "/";
+    if (/\.github\.io$/i.test(location.hostname)) {
+      var seg = location.pathname.split("/").filter(Boolean);
+      if (seg.length) base = "/" + seg[0] + "/";
+    }
+    document.write('<base href="' + base + '">');
+  })();
+</script>
 <link rel="stylesheet" href="src/engine.css">
 <link rel="stylesheet" href="src/styles.css">
 <script type="importmap">
@@ -128,8 +142,19 @@
              placeholder="owner/repo  or  https://github.com/owner/repo" aria-label="GitHub repository">
       <button type="submit">Scan &amp; open office</button>
     </form>
-    <p class="hint">URL trick: <code id="urlTrick">…/owner/repo</code> opens that repo directly, like GitHub1s.
-       Add a <code>.clan3d.json</code> to name your own agents, or push live events from any provider.</p>
+    <div class="swapBox">
+      <p><strong>The domain swap</strong> — like <code>github.dev</code> or <code>gitdiagram.com</code>:
+         change <code>github.com</code> to this host in any repo URL and the office opens.
+         Deep links work too: <code>/tree/&lt;branch&gt;/&lt;folder&gt;</code>,
+         <code>/blob/&lt;branch&gt;/&lt;file&gt;</code>, <code>/issues</code>, <code>/pull</code>,
+         <code>/actions</code>, <code>/releases</code>.</p>
+      <p class="swapExample"><code>github.com/facebook/react</code><span aria-hidden="true"> → </span><code id="swapExample">…/facebook/react</code></p>
+      <p class="hint">One-click swap: drag this bookmarklet to your bookmarks bar, then click it
+         on any GitHub repo page —
+         <a id="bookmarklet" href="#" draggable="true">Open in Clan3D</a>
+         <button id="copyBookmarklet" type="button" class="mini">Copy bookmarklet code</button></p>
+    </div>
+    <p class="hint">Add a <code>.clan3d.json</code> to name your own agents, or push live events from any provider.</p>
     <button id="demoBtn" class="ghost">Watch the demo clan</button>
     <p id="landingError" class="error" role="alert"></p>
   </section>

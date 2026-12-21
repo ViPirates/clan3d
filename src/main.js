@@ -5,7 +5,9 @@
 // cached in sessionStorage, so the office is always built from real data.
 import * as THREE from "three";
 import { demoConfig, validateConfig } from "./config.js";
-import { parseRepoInput, fetchRepoScan, fetchRepoConfig, LANG_COLORS, roomForPath } from "./github.js";
+import { fetchRepoScan, fetchRepoConfig, LANG_COLORS, roomForPath } from "./github.js";
+import { parseLocationRoute, parseSwapInput, swapUrlFor, bookmarkletCode,
+  resolveRefSegments } from "./route.js";
 import { demoOfficeConfig, scanToOfficeConfig, configToOfficeConfig, engineActivityFor, esc } from "./office-config.js";
 import { applyEvent } from "./events.js";
 
@@ -16,7 +18,18 @@ let clanState = null;      // scan state (repo mode) for Files/Scan panels
 let eventState = null;     // reducer state for live events
 let demoTimer = null, eventSource = null, socket = null;
 
-$("#urlTrick").textContent = `${location.host}${location.pathname.replace(/\/$/, "")}/owner/repo`;
+// Domain-swap routing: this page may have been reached by swapping
+// github.com for this host in any repo URL (deep paths included).
+const { route: bootRoute, basePath } = parseLocationRoute(location);
+const swapOrigin = location.origin;
+$("#swapExample").textContent =
+  `${location.host}${basePath.replace(/\/$/, "")}/facebook/react`;
+const bmCode = bookmarkletCode(swapOrigin, basePath);
+$("#bookmarklet").href = bmCode;
+$("#copyBookmarklet").onclick = async () => {
+  try { await navigator.clipboard.writeText(bmCode); toast("Bookmarklet code copied — save it as a bookmark URL"); }
+  catch { prompt("Copy the bookmarklet code:", bmCode); }
+};
 
 async function bootOffice(officeCfg) {
   if (engineStarted) return;
@@ -74,10 +87,12 @@ function scanProgress(p) {
     (p.rateRemaining != null ? ` · rate remaining: ${p.rateRemaining}` : "") +
     " · README/manifests via raw (no API quota)";
 }
-async function openRepo(owner, repo) {
+async function openRepo(route) {
+  const { owner, repo } = route;
   if (engineStarted) {
-    // Engine already built for another office: scan is cached on reload boot.
-    location.search = `?repo=${owner}/${repo}`;
+    // Engine already built for another office: reload at the swapped URL
+    // (scan is cached, so the office rebuilds fast from real data).
+    location.href = swapUrlFor(swapOrigin, basePath, route);
     return;
   }
   clearInterval(demoTimer);
@@ -85,8 +100,9 @@ async function openRepo(owner, repo) {
   try {
     const token = localStorage.getItem("clan3d.githubToken") || "";
     const [clan, rawConfig] = await Promise.all([
-      fetchRepoScan(owner, repo, token, scanProgress),
-      fetchRepoConfig(owner, repo),
+      fetchRepoScan(owner, repo, token, scanProgress,
+        { branch: route.branch, refSegments: route.refSegments }),
+      fetchRepoConfig(owner, repo, route.branch),
     ]);
     clanState = clan;
     let officeCfg = scanToOfficeConfig(clan);
@@ -97,16 +113,74 @@ async function openRepo(owner, repo) {
     }
     $("#scanOverlay").hidden = true;
     $("#clanFilesBtn").hidden = false; $("#clanScanBtn").hidden = false;
-    history.replaceState(null, "", `?repo=${owner}/${repo}`);
+    // Show the clean swapped URL in the address bar, whatever form
+    // (path, 404 query redirect, pasted URL) brought us here.
+    const events = new URLSearchParams(location.search).get("events");
+    history.replaceState(null, "", swapUrlFor("", basePath, route) +
+      (events ? `?events=${encodeURIComponent(events)}` : ""));
     await bootOffice(officeCfg);
     const s = clan.scan.summary;
     toast(`Scanned ${s.files} files · ${s.folders} folders · ${s.languages} languages` +
+      (clan.scan.branch && clan.scan.branch !== clan.scan.repo.defaultBranch
+        ? ` · branch ${clan.scan.branch}` : "") +
       (clan.scan.fromCache ? " (session cache)" : ` · ${clan.scan.requestsUsed} API requests`));
+    if (clan.scan.branchFallback)
+      toast(`Branch from the URL was not found — scanned ${clan.scan.branch} instead`);
+    focusRoute(route, clan);
   } catch (e) {
     $("#scanOverlay").hidden = true;
     $("#landing").hidden = false;
     $("#landingError").textContent = e.message;
   }
+}
+
+// Deep swapped link (/blob/…, /issues/…, /actions…): after the office
+// loads, open the matching panel focused on exactly what was linked.
+function focusRoute(route, clan) {
+  const scan = clan.scan;
+  let { filePath, folderPath } = route;
+  if (route.refSegments?.length && (route.view === "blob" || route.view === "tree")) {
+    const resolved = resolveRefSegments(route.refSegments, scan.branches);
+    if (route.view === "blob") filePath = resolved.path || filePath;
+    else folderPath = resolved.path || folderPath;
+  }
+  if (route.view === "blob" && filePath) {
+    const room = roomForPath(filePath, clan.rooms);
+    showFiles({ focus: filePath });
+    toast(room ? `${filePath} lives in the ${room.label} room` : `${filePath} — open floor / boards`);
+  } else if (route.view === "tree" && folderPath) {
+    const room = roomForPath(folderPath, clan.rooms);
+    showFiles({ prefix: folderPath });
+    toast(room ? `${folderPath}/ is in the ${room.label} room` : `Showing files under ${folderPath}/`);
+  } else if (route.view === "issues" || route.view === "pull") {
+    showIssuesPulls(route);
+  } else if (route.view === "actions") {
+    showScanSummary({ runId: route.runId });
+  } else if (route.view === "releases") {
+    showScanSummary({ tag: route.tag });
+  } else if (route.view === "branches" || route.view === "commits" ||
+             route.view === "wiki" || route.view === "discussions") {
+    showScanSummary({});
+    toast(`${route.view[0].toUpperCase() + route.view.slice(1)} — full detail on GitHub, office shows the project`);
+  }
+}
+function showIssuesPulls(route) {
+  const scan = clanState.scan;
+  const isIssues = route.view === "issues";
+  const items = isIssues ? scan.issues : scan.pulls;
+  const kind = isIssues ? "issues" : "pull";
+  const rows = items.map(i => `
+    <div class="kv${route.number === i.number ? " focused" : ""}">
+      <span>#${i.number} ${esc(i.title)}</span>
+      <strong><a target="_blank" rel="noopener"
+        href="https://github.com/${esc(scan.repo.fullName)}/${kind}/${i.number}">@${esc(i.login)} ↗</a></strong>
+    </div>`).join("");
+  const missing = route.number && !items.some(i => i.number === route.number)
+    ? `<p>#${route.number} is not among the ${items.length} open ${isIssues ? "issues" : "PRs"} scanned —
+       <a target="_blank" rel="noopener"
+         href="https://github.com/${esc(scan.repo.fullName)}/${kind}/${route.number}">open it on GitHub ↗</a></p>` : "";
+  openPanel(`${isIssues ? "Issues" : "Pull requests"} — ${scan.repo.fullName}`,
+    missing + (rows || `<p>No open ${isIssues ? "issues" : "pull requests"}.</p>`));
 }
 
 // ---------- Panels: Files explorer / Scan summary / Settings ----------
@@ -115,26 +189,34 @@ function openPanel(title, html) { panelTitle.textContent = title; panelBody.inne
 $("#clanPanelClose").onclick = () => { panel.hidden = true; };
 const fmtBytes = (b) => b >= 1e6 ? (b / 1e6).toFixed(1) + " MB" : b >= 1e3 ? (b / 1e3).toFixed(1) + " KB" : (b || 0) + " B";
 
-function showFiles() {
+function showFiles(opts = {}) {
   if (!clanState) return;
   const scan = clanState.scan;
+  const focusRoom = opts.focus ? roomForPath(opts.focus, clanState.rooms) : null;
   openPanel(`Files — ${scan.repo.fullName}`, `
     <p>${scan.summary.files} files scanned · ${scan.summary.folders} folders · ${fmtBytes(scan.summary.totalBytes)}
+    ${scan.branch ? ` · branch <strong>${esc(scan.branch)}</strong>` : ""}
     ${scan.summary.truncated ? "<br><strong>Tree truncated by GitHub — list is partial.</strong>" : ""}
     ${scan.filesCapped ? "<br>Showing first 5,000 files." : ""}</p>
+    ${opts.focus ? `<p>Linked file: <strong>${esc(opts.focus)}</strong> —
+      ${focusRoom ? `office room: <strong>${esc(focusRoom.label)}</strong>` : "open floor / boards"}</p>` : ""}
+    ${opts.prefix ? `<p>Linked folder: <strong>${esc(opts.prefix)}/</strong></p>` : ""}
     <input id="fileSearch" type="search" placeholder="Search files…" aria-label="Search files">
     <div id="fileList"></div>`);
   const list = $("#fileList");
   const render = (q) => {
     const files = scan.files.filter(f => !q || f.path.toLowerCase().includes(q)).slice(0, 200);
     list.innerHTML = files.map(f => `
-      <div class="fileRow" data-path="${esc(f.path)}">
+      <div class="fileRow${opts.focus === f.path ? " focused" : ""}" data-path="${esc(f.path)}">
         <span class="langDot" style="background:${LANG_COLORS[f.lang] || LANG_COLORS.Other}"></span>
         <span>${esc(f.path)}</span><small>${fmtBytes(f.size)}</small>
       </div>`).join("") || "<p>No files match.</p>";
     list.querySelectorAll(".fileRow").forEach(row => row.onclick = () => showFileDetail(row.dataset.path));
+    list.querySelector(".fileRow.focused")?.scrollIntoView({ block: "center" });
   };
-  render("");
+  const initial = (opts.focus || opts.prefix || "").toLowerCase();
+  $("#fileSearch").value = opts.focus || opts.prefix || "";
+  render(initial);
   $("#fileSearch").oninput = (e) => render(e.target.value.trim().toLowerCase());
 }
 function showFileDetail(path) {
@@ -147,14 +229,17 @@ function showFileDetail(path) {
     <div class="kv"><span>Language</span><strong>${esc(f?.lang || "Other")}</strong></div>
     <div class="kv"><span>Office room</span><strong>${room ? esc(room.label) : "Open floor / boards"}</strong></div>
     <p style="margin-top:10px"><a target="_blank" rel="noopener"
-      href="https://github.com/${esc(scan.repo.fullName)}/blob/${esc(scan.repo.defaultBranch)}/${path.split("/").map(encodeURIComponent).join("/")}">
+      href="https://github.com/${esc(scan.repo.fullName)}/blob/${esc(scan.branch || scan.repo.defaultBranch)}/${path.split("/").map(encodeURIComponent).join("/")}">
       Open on GitHub ↗</a></p>
     <button id="backFiles" class="primary" style="width:100%">Back to files</button>`);
   $("#backFiles").onclick = showFiles;
 }
-function showScanSummary() {
+function showScanSummary(focus = {}) {
   if (!clanState) return;
   const s = clanState.scan;
+  const runs = (s.runs || []).map(r => `
+    <div class="kv"><span>${esc(r.name)} — ${esc(r.status === "completed" ? r.conclusion : r.status)}</span>
+    <strong>@${esc(r.actor)}</strong></div>`).join("");
   const langs = s.languages.map(l => `<div class="kv"><span>${esc(l.name)}</span><strong>${l.pct}%</strong></div>`).join("");
   const manifests = s.manifests.map(m => `<div class="kv"><span>${esc(m.path)}</span><strong>${m.depCount} deps${m.scripts?.length ? " · " + m.scripts.length + " scripts" : ""}</strong></div>`).join("");
   const rooms = clanState.rooms.map(r => `<div class="kv"><span>${esc(r.label)}</span><strong>${esc(r.path)}/ · ${r.fileCount} files</strong></div>`).join("");
@@ -165,13 +250,16 @@ function showScanSummary() {
     <p>${esc(s.repo.description || s.readme.intro || "")}</p>
     <div class="kv"><span>Files / folders</span><strong>${s.summary.files} / ${s.summary.folders}${s.summary.truncated ? " (truncated)" : ""}</strong></div>
     <div class="kv"><span>Stars / forks</span><strong>${s.repo.stars ?? "—"} / ${s.repo.forks ?? "—"}</strong></div>
-    <div class="kv"><span>Branches</span><strong>${s.branches.length} (${esc(s.repo.defaultBranch)})</strong></div>
+    <div class="kv"><span>Branches</span><strong>${s.branches.length} (default ${esc(s.repo.defaultBranch)})</strong></div>
+    <div class="kv"><span>Scanned branch</span><strong>${esc(s.branch || s.repo.defaultBranch)}${s.branchFallback ? " (URL branch not found)" : ""}</strong></div>
+    <div class="kv${focus.tag ? " focused" : ""}"><span>Latest release</span><strong>${s.release ? esc(s.release.tag) : "—"}${focus.tag && s.release?.tag !== focus.tag ? ` (linked: ${esc(focus.tag)})` : ""}</strong></div>
     <div class="kv"><span>Licence</span><strong>${esc(s.repo.licence || "—")}</strong></div>
     <div class="kv"><span>API requests</span><strong>${s.fromCache ? "0 (cache)" : s.requestsUsed} · remaining ${s.rateRemaining ?? "—"}</strong></div>
     <h3>Rooms from folders</h3>${rooms}${extra}
     <h3>Languages</h3>${langs || "<p>—</p>"}
     <h3>Manifests</h3>${manifests || "<p>None found.</p>"}
-    <h3>Workflows</h3><p>${s.workflows.length ? s.workflows.map(esc).join("<br>") : "No GitHub Actions workflows."}</p>`);
+    <h3>Workflows</h3><p>${s.workflows.length ? s.workflows.map(esc).join("<br>") : "No GitHub Actions workflows."}</p>
+    <h3>Recent Actions runs${focus.runId ? ` (linked run ${esc(focus.runId)})` : ""}</h3>${runs || "<p>No workflow runs.</p>"}`);
 }
 function showSettings() {
   openPanel("Settings", `
@@ -233,9 +321,10 @@ function connectEvents(url) {
 // ---------- Wiring + boot ----------
 $("#repoForm").onsubmit = (e) => {
   e.preventDefault();
-  const p = parseRepoInput($("#repoInput").value);
-  if (p) openRepo(p.owner, p.repo);
-  else $("#landingError").textContent = "Enter owner/repo or a full GitHub repository URL.";
+  const route = parseSwapInput($("#repoInput").value);
+  if (route) openRepo(route);
+  else $("#landingError").textContent =
+    "Enter owner/repo or any GitHub repository URL — deep links like /tree/… or /blob/… work too.";
 };
 $("#demoBtn").onclick = () => { $("#landing").hidden = true; if (!engineStarted) startDemo(); };
 $("#clanFilesBtn").onclick = showFiles;
@@ -244,12 +333,9 @@ $("#clanSettingsBtn").onclick = showSettings;
 $("#clanOpenBtn").onclick = () => { $("#landing").hidden = false; };
 
 const params = new URLSearchParams(location.search);
-const pathRepo = location.pathname.match(/\/([\w.-]+)\/([\w.-]+)\/?$/);
-const bootRepo = parseRepoInput(params.get("repo") || "") ||
-  (pathRepo && !["clan3d", "index.html"].includes(pathRepo[2]) ? { owner: pathRepo[1], repo: pathRepo[2] } : null);
-if (bootRepo) {
+if (bootRoute) {
   $("#landing").hidden = true;
-  openRepo(bootRepo.owner, bootRepo.repo);
+  openRepo(bootRoute);
 } else {
   startDemo();   // demo office behind the landing card
 }

@@ -230,3 +230,122 @@ test("engine: no personal data baked into the genericised viewer code", () => {
     for (const re of banned) assert.ok(!re.test(text), `${file} contains ${re}`);
   }
 });
+
+// ---------- Domain-swap routing (route.js) ----------
+import { parseGitHubPath, parseLocationRoute, parseSwapInput, detectBasePath,
+  resolveRefSegments, swapUrlFor, routeToQuery, bookmarkletCode } from "../src/route.js";
+
+test("swap: plain repo path, trailing slash and .git", () => {
+  assert.deepEqual(parseGitHubPath("/facebook/react"),
+    { owner: "facebook", repo: "react", view: "office", number: null,
+      refSegments: [], branch: null, filePath: null, folderPath: null, tag: null, runId: null });
+  assert.equal(parseGitHubPath("/facebook/react/").repo, "react");
+  assert.equal(parseGitHubPath("/facebook/react.git").repo, "react");
+  assert.equal(parseGitHubPath("/facebook/react?tab=readme#top").repo, "react");
+});
+
+test("swap: tree/blob deep paths keep branch + path", () => {
+  const tree = parseGitHubPath("/facebook/react/tree/main/packages/react/src");
+  assert.equal(tree.view, "tree"); assert.equal(tree.branch, "main");
+  assert.equal(tree.folderPath, "packages/react/src");
+  assert.deepEqual(tree.refSegments, ["main", "packages", "react", "src"]);
+  const blob = parseGitHubPath("/facebook/react/blob/main/README.md");
+  assert.equal(blob.view, "blob"); assert.equal(blob.filePath, "README.md");
+  const enc = parseGitHubPath("/acme/widgets/blob/main/docs/my%20file.md");
+  assert.equal(enc.filePath, "docs/my file.md");
+  assert.equal(parseGitHubPath("/acme/widgets/tree").view, "office");
+});
+
+test("swap: issues/pull/actions/releases/commits views", () => {
+  assert.deepEqual([parseGitHubPath("/a/b/issues").view, parseGitHubPath("/a/b/issues").number], ["issues", null]);
+  assert.equal(parseGitHubPath("/a/b/issues/123").number, 123);
+  assert.equal(parseGitHubPath("/a/b/pull/45").view, "pull");
+  assert.equal(parseGitHubPath("/a/b/pull/45").number, 45);
+  assert.equal(parseGitHubPath("/a/b/pulls").view, "pull");
+  assert.equal(parseGitHubPath("/a/b/actions").view, "actions");
+  assert.equal(parseGitHubPath("/a/b/actions/runs/98765").runId, "98765");
+  assert.equal(parseGitHubPath("/a/b/releases").view, "releases");
+  assert.equal(parseGitHubPath("/a/b/releases/tag/v1.2.3").tag, "v1.2.3");
+  assert.equal(parseGitHubPath("/a/b/commits/feature/x").branch, "feature/x");
+  // Unknown sub-paths still open the office (any repo URL swaps).
+  assert.equal(parseGitHubPath("/a/b/settings").view, "office");
+  assert.equal(parseGitHubPath("/a/b/graphs/contributors").view, "office");
+});
+
+test("swap: invalid paths are rejected", () => {
+  for (const p of ["/", "/facebook", "/settings/profile", "/explore/trending",
+    "/src/main.js", "/docs/SCAN.md", "/-bad/repo", "/owner/..", "/owner/.",
+    "/owner name/repo", ""]) {
+    assert.equal(parseGitHubPath(p), null, p);
+  }
+});
+
+test("swap: slashy branch names resolve against real branches", () => {
+  assert.deepEqual(resolveRefSegments(["feature", "foo", "src", "a.js"], ["main", "feature/foo"]),
+    { branch: "feature/foo", path: "src/a.js" });
+  assert.deepEqual(resolveRefSegments(["main", "README.md"], ["main", "feature/foo"]),
+    { branch: "main", path: "README.md" });
+  assert.deepEqual(resolveRefSegments(["nope", "x.js"], ["main"]),
+    { branch: null, path: "nope/x.js" });
+  assert.deepEqual(resolveRefSegments([], ["main"]), { branch: null, path: "" });
+});
+
+test("swap: base path — Pages subpath vs domain root", () => {
+  assert.equal(detectBasePath("vipirates.github.io", "/clan3d/facebook/react"), "/clan3d/");
+  assert.equal(detectBasePath("vipirates.github.io", "/clan3d/"), "/clan3d/");
+  assert.equal(detectBasePath("clan3d.example.com", "/facebook/react"), "/");
+  assert.equal(detectBasePath("clan3d.pages.dev", "/facebook/react"), "/");
+  assert.equal(detectBasePath("localhost", "/facebook/react"), "/");
+  const pages = parseLocationRoute({ hostname: "vipirates.github.io",
+    pathname: "/clan3d/facebook/react/blob/main/README.md", search: "" });
+  assert.equal(pages.basePath, "/clan3d/");
+  assert.equal(pages.route.owner, "facebook");
+  assert.equal(pages.route.filePath, "README.md");
+  const root = parseLocationRoute({ hostname: "clan3d.example.com",
+    pathname: "/facebook/react/issues/9", search: "?utm=x" });
+  assert.equal(root.basePath, "/");
+  assert.equal(root.route.view, "issues"); assert.equal(root.route.number, 9);
+  const landing = parseLocationRoute({ hostname: "vipirates.github.io",
+    pathname: "/clan3d/", search: "" });
+  assert.equal(landing.route, null);
+});
+
+test("swap: 404 query fallback round-trips the route", () => {
+  const route = parseGitHubPath("/facebook/react/blob/feature/x/src/a.js");
+  const q = routeToQuery(route);
+  const back = parseLocationRoute({ hostname: "clan3d.example.com", pathname: "/", search: q });
+  assert.equal(back.route.owner, "facebook");
+  assert.equal(back.route.view, "blob");
+  assert.deepEqual(back.route.refSegments, ["feature", "x", "src", "a.js"]);
+  const issues = parseLocationRoute({ hostname: "h", pathname: "/",
+    search: routeToQuery(parseGitHubPath("/a/b/issues/7")) });
+  assert.equal(issues.route.number, 7);
+});
+
+test("swap: pasted inputs — URLs, ssh, plain, deep", () => {
+  assert.equal(parseSwapInput("https://github.com/facebook/react").repo, "react");
+  assert.equal(parseSwapInput("github.com/facebook/react/tree/main/packages").folderPath, "packages");
+  assert.equal(parseSwapInput("https://github.com/facebook/react.git").repo, "react");
+  assert.equal(parseSwapInput("git@github.com:facebook/react.git").owner, "facebook");
+  assert.equal(parseSwapInput("facebook/react").view, "office");
+  assert.equal(parseSwapInput("facebook/react/blob/main/README.md").filePath, "README.md");
+  assert.equal(parseSwapInput("https://vipirates.github.io/clan3d/facebook/react").owner, "facebook");
+  assert.equal(parseSwapInput("not a repo"), null);
+  assert.equal(parseSwapInput(""), null);
+  assert.equal(parseSwapInput(null), null);
+});
+
+test("swap: swapUrlFor + bookmarklet build the swapped URL", () => {
+  const route = parseGitHubPath("/facebook/react/blob/main/README.md");
+  assert.equal(swapUrlFor("https://clan3d.example.com", "/", route),
+    "https://clan3d.example.com/facebook/react/blob/main/README.md");
+  assert.equal(swapUrlFor("https://vipirates.github.io", "/clan3d/",
+      parseGitHubPath("/facebook/react/issues/3")),
+    "https://vipirates.github.io/clan3d/facebook/react/issues/3");
+  const bm = bookmarkletCode("https://vipirates.github.io", "/clan3d/");
+  assert.ok(bm.startsWith("javascript:"));
+  assert.ok(bm.includes("https://vipirates.github.io/clan3d"));
+  assert.ok(bm.includes("location.pathname"));
+  const bmRoot = bookmarkletCode("https://clan3d.example.com", "/");
+  assert.ok(bmRoot.includes("'https://clan3d.example.com'+location.pathname"));
+});

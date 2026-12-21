@@ -3,17 +3,16 @@
 // desks = contributors placed by where their commits touched files).
 // Pure mapping functions are unit-tested; fetch helpers run in the browser.
 // A token, if supplied, stays in localStorage and is only sent to api.github.com.
+import { parseSwapInput, resolveRefSegments } from "./route.js";
+
 const PALETTE = ["#f59e0b","#38bdf8","#a78bfa","#34d399","#fb7185","#facc15","#60a5fa","#f472b6"];
 export const SCAN_MARKER = "clan3d-project-scan-v2";
 
+// Back-compat: { owner, repo } for any pasted form, deep URLs included.
+// Full route detail (branch/file/view) comes from route.js parseSwapInput.
 export function parseRepoInput(input) {
-  if (!input || typeof input !== "string") return null;
-  let s = input.trim().replace(/\.git$/, "");
-  const url = s.match(/github\.com[/:]([\w.-]+)\/([\w.-]+)/i);
-  if (url) return { owner: url[1], repo: url[2].replace(/\/$/, "") };
-  const plain = s.match(/^([\w.-]+)\/([\w.-]+)$/);
-  if (plain) return { owner: plain[1], repo: plain[2] };
-  return null;
+  const r = parseSwapInput(input);
+  return r ? { owner: r.owner, repo: r.repo } : null;
 }
 
 export function workflowStatus(run) {
@@ -353,6 +352,8 @@ export function mapScanToClan(scan) {
     stars: repo?.stargazers_count ?? null,
     scan: {
       marker: SCAN_MARKER,
+      branch: scan.branch || repo?.default_branch || "",
+      branchFallback: !!scan.branchFallback,
       summary: {
         files: analysis.fileCount, folders: analysis.folderCount,
         languages: languages.length, truncated: analysis.truncated,
@@ -447,8 +448,12 @@ function cacheSet(key, value) {
   try { sessionStorage.setItem(key, JSON.stringify({ at: Date.now(), value })); } catch {}
 }
 
-export async function fetchRepoScan(owner, repo, token, onProgress) {
-  const cacheKey = `clan3d.scan.${owner}/${repo}`.toLowerCase();
+// opts: { branch, refSegments } from a swapped deep URL
+// (/owner/repo/tree/<branch>/<path>). refSegments are resolved against the
+// repo's real branch list so slashy branch names (feature/foo) scan right.
+export async function fetchRepoScan(owner, repo, token, onProgress, opts = {}) {
+  const wantedRef = opts.refSegments?.length ? opts.refSegments.join("/") : (opts.branch || "");
+  const cacheKey = `clan3d.scan.${owner}/${repo}@${wantedRef}`.toLowerCase();
   if (!token) {
     const cached = cacheGet(cacheKey);
     if (cached) {
@@ -462,23 +467,42 @@ export async function fetchRepoScan(owner, repo, token, onProgress) {
 
   step("repo", `Reading ${owner}/${repo}…`);
   const repoInfo = await client.gh(base);
-  const branch = repoInfo.default_branch || "main";
+  const defaultBranch = repoInfo.default_branch || "main";
+  let branch = defaultBranch, branchFallback = false, branches = null;
+  if (wantedRef) {
+    branches = await client.gh(`${base}/branches?per_page=100`, { optional: true });
+    const names = (branches || []).map(b => b.name);
+    const resolved = opts.refSegments?.length
+      ? resolveRefSegments(opts.refSegments, names).branch
+      : (names.includes(opts.branch) ? opts.branch : null);
+    if (resolved) branch = resolved;
+    else if (opts.branch && opts.branch !== defaultBranch && !opts.refSegments?.length) {
+      // Explicit branch not in first 100: try it anyway, tree fetch decides.
+      branch = opts.branch;
+    } else if (wantedRef !== defaultBranch) branchFallback = true;
+  }
 
-  step("tree", "Scanning every file…");
-  const treeRes = await client.gh(`${base}/git/trees/${encodeURIComponent(branch)}?recursive=1`, { optional: true });
+  step("tree", branch === defaultBranch ? "Scanning every file…"
+    : `Scanning every file on branch ${branch}…`);
+  let treeRes = await client.gh(`${base}/git/trees/${encodeURIComponent(branch)}?recursive=1`, { optional: true });
+  if (!treeRes?.tree && branch !== defaultBranch) {
+    branchFallback = true; branch = defaultBranch;
+    treeRes = await client.gh(`${base}/git/trees/${encodeURIComponent(branch)}?recursive=1`, { optional: true });
+  }
   const analysis = analyseTree(treeRes?.tree || [], treeRes?.truncated);
 
   step("languages", `Found ${analysis.fileCount} files in ${analysis.folderCount} folders — reading languages…`);
-  const [langRaw, contributors, pulls, issues, runsRes, commits, branches, release] = await Promise.all([
+  const [langRaw, contributors, pulls, issues, runsRes, commits, branches2, release] = await Promise.all([
     client.gh(`${base}/languages`, { optional: true }),
     client.gh(`${base}/contributors?per_page=8`, { optional: true }),
     client.gh(`${base}/pulls?state=open&per_page=10`, { optional: true }),
     client.gh(`${base}/issues?state=open&per_page=10`, { optional: true }),
     client.gh(`${base}/actions/runs?per_page=10`, { optional: true }),
-    client.gh(`${base}/commits?per_page=10`, { optional: true }),
-    client.gh(`${base}/branches?per_page=30`, { optional: true }),
+    client.gh(`${base}/commits?per_page=10${branch !== defaultBranch ? `&sha=${encodeURIComponent(branch)}` : ""}`, { optional: true }),
+    branches ? Promise.resolve(branches) : client.gh(`${base}/branches?per_page=30`, { optional: true }),
     client.gh(`${base}/releases/latest`, { optional: true }),
   ]);
+  branches = branches2;
   const languages = languagePercents(langRaw || {});
 
   step("manifests", "Reading README and project manifests…");
@@ -506,7 +530,7 @@ export async function fetchRepoScan(owner, repo, token, onProgress) {
     repo: repoInfo, analysis, languages, readme: parseReadme(readmeText || ""),
     manifests, contributors: contributors || [], pulls: pulls || [], issues: issues || [],
     runs: runsRes?.workflow_runs || [], commits: commits || [], branches: branches || [],
-    release: release || null, commitFilesByLogin,
+    release: release || null, commitFilesByLogin, branch, branchFallback,
     requestsUsed: client.requests, rateRemaining: client.rateRemaining,
   };
   step("done", `Scanned ${analysis.fileCount} files · ${analysis.folderCount} folders · ${languages.length} languages`);
@@ -521,9 +545,10 @@ export async function fetchRepoClan(owner, repo, token) {
   return fetchRepoScan(owner, repo, token);
 }
 
-export async function fetchRepoConfig(owner, repo) {
+export async function fetchRepoConfig(owner, repo, branch) {
   try {
-    const res = await fetch(`https://raw.githubusercontent.com/${owner}/${repo}/HEAD/.clan3d.json`);
+    const ref = branch ? branch.split("/").map(encodeURIComponent).join("/") : "HEAD";
+    const res = await fetch(`https://raw.githubusercontent.com/${owner}/${repo}/${ref}/.clan3d.json`);
     if (!res.ok) return null;
     return await res.json();
   } catch { return null; }

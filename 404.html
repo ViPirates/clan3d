@@ -2,9 +2,49 @@
 <meta charset="utf-8">
 <title>Clan3D</title>
 <script>
-  // GitHub Pages path trick: /clan3d/owner/repo -> /clan3d/?repo=owner/repo
-  var parts = location.pathname.split("/").filter(Boolean);
-  var base = parts.length >= 3 ? "/" + parts[0] + "/" : "/";
-  var repo = parts.slice(-2).join("/");
-  location.replace(base + "?repo=" + encodeURIComponent(repo));
+  // Domain-swap fallback for hosts without SPA rewrites (GitHub Pages).
+  // A swapped deep URL like /facebook/react/blob/main/README.md lands here
+  // because no such file exists; redirect to the app root carrying the
+  // route in the query string, where src/route.js picks it up:
+  //   /facebook/react/blob/main/README.md
+  //     -> /?repo=facebook/react&view=blob&ref=main/README.md
+  // On a Pages project subpath the app base is the first segment:
+  //   /clan3d/facebook/react -> /clan3d/?repo=facebook/react
+  (function () {
+    var seg = location.pathname.split("/").filter(Boolean).map(function (s) {
+      try { return decodeURIComponent(s); } catch (e) { return s; }
+    });
+    var base = "/";
+    if (/\.github\.io$/i.test(location.hostname) && seg.length) {
+      base = "/" + seg[0] + "/";
+      seg = seg.slice(1);
+    }
+    var appSeg = { src: 1, docs: 1, examples: 1, sdk: 1, server: 1, tests: 1, assets: 1 };
+    if (seg.length < 2 || appSeg[seg[0].toLowerCase()] ||
+        !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(seg[0])) {
+      location.replace(base);
+      return;
+    }
+    var owner = seg[0], repo = seg[1].replace(/\.git$/i, ""), rest = seg.slice(2);
+    var q = new URLSearchParams(location.search);
+    q.set("repo", owner + "/" + repo);
+    var head = (rest[0] || "").toLowerCase(), tail = rest.slice(1);
+    if ((head === "tree" || head === "blob") && tail.length) {
+      q.set("view", head); q.set("ref", tail.join("/"));
+    } else if (head === "issues" || head === "pull" || head === "pulls") {
+      q.set("view", head === "issues" ? "issues" : "pull");
+      if (/^\d+$/.test(tail[0] || "")) q.set("n", tail[0]);
+    } else if (head === "actions") {
+      q.set("view", "actions");
+      if (tail[0] === "runs" && /^\d+$/.test(tail[1] || "")) q.set("run", tail[1]);
+    } else if (head === "releases") {
+      q.set("view", "releases");
+      if (tail[0] === "tag" && tail[1]) q.set("tag", tail.slice(1).join("/"));
+    } else if (head === "commits" && tail.length) {
+      q.set("view", "commits"); q.set("ref", tail.join("/"));
+    } else if (head === "branches" || head === "wiki" || head === "discussions") {
+      q.set("view", head);
+    }
+    location.replace(base + "?" + q.toString() + location.hash);
+  })();
 </script>

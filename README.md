@@ -123,8 +123,14 @@ the right room with the right behaviour. A WebSocket endpoint works as well as S
 - Owner cabin with CCTV camera grid big screen (packed-room feeds: camera inside the room,
   opaque walls, clipped far plane — never see-through to the road; tap a feed full-screen),
   credits board (only when real data provides credits) and live updates feed
-- Research room, enclosed glass meeting room with an animated open/close door (agents
-  open it on approach, it soft-closes after entry; canteen/research doors too),
+- Research room, enclosed glass meeting room, and animated open/close doors on
+  EVERY room (project rooms, owner cabin, rest, canteen, research, meeting),
+  a glass double door between lobby and hallway, and a premium glass main
+  entrance door — doors open on approach and soft-close after entry. The
+  office is lengthened at the lobby band so reception is spacious, with a
+  receptionist who stands, waves and greets arrivals (name via
+  `receptionist.name` in `.clan3d.json`). Top-view walls and doors sit just
+  above agent height; walk/CCTV keep full-height walls,
   canteen with vending machine, rest room with a live
   gaming setup (animated racing game, sofa facing the TV, console + controllers)
 - Small-city exterior: crossroads with traffic lights, moving cars that stop at red, parked

@@ -54,6 +54,7 @@ function baseOffice(fields) {
     creditsAsOf: fields.creditsAsOf || "", creditsTotal,
     showCredits: creditsTotal != null,
     owner: fields.owner, assistant: fields.assistant,
+    receptionist: fields.receptionist || { name: "Mia" },
     agents, feed: fields.feed || [],
     statusLine: fields.statusLine || `${agents.length} agents · ${working} working · ${quiet} quiet`,
     activityNote: fields.activityNote || "",
@@ -192,6 +193,7 @@ export function configToOfficeConfig(config, clan) {
     creditsAsOf: "from config / live events",
     owner: config.owner || { name: "Owner", title: "Founder" },
     assistant: { name: config.assistant?.name || "Assistant" },
+    receptionist: { name: config.receptionist?.name || "Mia" },
     activityNote: "Identity and agents come from this repo's .clan3d.json" +
       (clan ? "; rooms and boards still show the scanned project." : "."),
     meetingLines: scanCfg?.meetingLines || ["Agents meet here for reviews."],

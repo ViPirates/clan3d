@@ -128,8 +128,8 @@ export function cctvFrame(kind, slot) {
     bounds: { minX: -22, maxX: -14, minZ: 4, maxZ: 12 } };
   if (kind === "meeting") return { pos: { x: -14.55, y: 2.5, z: -0.15 }, look: { x: -17.8, y: 0.9, z: -3.4 }, fov: 52, near: 0.1, far: 9,
     bounds: { minX: -18.9, maxX: -14.1, minZ: -3.91, maxZ: 0.31 } };
-  if (kind === "lobby") return { pos: { x: -14.6, y: 2.6, z: 3.4 }, look: { x: -18.5, y: 0.9, z: 1.8 }, fov: 50, near: 0.1, far: 14,
-    bounds: { minX: -22, maxX: -14, minZ: -4, maxZ: 4 } };
+  if (kind === "lobby") return { pos: { x: -14.6, y: 2.6, z: 3.4 }, look: { x: -21.5, y: 0.9, z: 0.6 }, fov: 52, near: 0.1, far: 15,
+    bounds: { minX: -26, maxX: -14, minZ: -4, maxZ: 4 } };
   // hallway: inside the corridor, far clipped before the lobby exterior
   return { pos: { x: 21.3, y: 2.65, z: 0 }, look: { x: -4, y: 1.0, z: 0 }, fov: 48, near: 0.1, far: 34,
     bounds: { minX: -14, maxX: 22, minZ: -2, maxZ: 2 } };
@@ -386,3 +386,87 @@ export function createDoorState(opts = {}) {
     get angle() { return angle; },
   };
 }
+
+// ---- Layout + doors round: office dimensions, heights, door catalogue ----
+// Agent model: head top 1.615 local; walk scale 1.12, top-view scale 1.45.
+export const AGENT_HEIGHT_WALK = 1.81;   // 1.615 * 1.12
+export const AGENT_HEIGHT_TOP = 2.34;    // 1.615 * 1.45 (top-view scale)
+// Top-view wall height = agent height + a bit; every door the same.
+export const TOP_WALL_HEIGHT = 2.5;      // agent top height + 0.16m
+export const TOP_DOOR_HEIGHT = 2.5;
+export const DOOR_PANEL_HEIGHT = 2.42;   // walk/CCTV full door leaf
+export const FULL_WALL_HEIGHT = 3.4;     // walk/CCTV walls + ceiling
+
+// Office lengthened westward at the lobby/reception band only:
+// overall 44.4m -> 48.4m long, 24.4m wide. Meeting room unchanged
+// (20.3m2), canteen/research unchanged, reception restored spacious.
+export const OFFICE_PLAN = {
+  lengthBefore: 44.4, lengthAfter: 48.4, width: 24.4,
+  mainBlock: { minX: -22, maxX: 22, minZ: -12, maxZ: 12 },
+  lobbyWing: { minX: -26, maxX: -22, minZ: -4, maxZ: 4 },
+  // Reception/lobby open area = lobby band minus meeting room.
+  receptionBefore: { minX: -22, maxX: -14, minZ: -4, maxZ: 4 },
+  receptionAfter: { minX: -26, maxX: -14, minZ: -4, maxZ: 4 },
+  entrance: { x: -26, z: 0, width: 2.2 },
+};
+export function receptionArea(plan = OFFICE_PLAN) {
+  const m = MEETING_ROOM_PLAN.interior;
+  const meeting = (m.maxX - m.minX) * (m.maxZ - m.minZ);
+  const area = (r) => (r.maxX - r.minX) * (r.maxZ - r.minZ) - meeting;
+  return { before: area(plan.receptionBefore), after: area(plan.receptionAfter), meeting };
+}
+
+// Every animated door in the office (same state machine for all).
+// kind: room = hallway room door, side = canteen/research/meeting,
+// lobby = lobby<->hallway double, entrance = main double door.
+export const DOOR_CATALOGUE = [
+  ...[-9.5, -0.5, 8.5, 17.5].map((cx) => ({ name: `room-n${cx}`, kind: "room", cx, z: -2 })),
+  ...[-9.5, -0.5, 8.5, 17.5].map((cx) => ({ name: `room-s${cx}`, kind: "room", cx, z: 2 })),
+  { name: "meeting", kind: "side", cx: -15.0, z: 0.4 },
+  { name: "canteen", kind: "side", cx: -20.45, z: -4 },
+  { name: "research", kind: "side", cx: -18, z: 4 },
+  { name: "lobby-a", kind: "lobby", cx: -14, z: 0.5 },
+  { name: "lobby-b", kind: "lobby", cx: -14, z: -0.5 },
+  { name: "entrance-a", kind: "entrance", cx: -26, z: 0.55 },
+  { name: "entrance-b", kind: "entrance", cx: -26, z: -0.55 },
+];
+
+// Numeric zero-overlap check for the lengthened plan: building blocks
+// vs exterior features that sit near the new west wing.
+export function officePlanIssues(plan = OFFICE_PLAN) {
+  const issues = [];
+  const overlap = (a, b) => a.minX < b.maxX && b.minX < a.maxX && a.minZ < b.maxZ && b.minZ < a.maxZ;
+  const exterior = {
+    ownerCarBay: { minX: -29, maxX: -24.5, minZ: 5.4, maxZ: 9.0 },
+    westRoad: { minX: -38, maxX: -31, minZ: -24, maxZ: 23 },
+    westFootpath: { minX: -31, maxX: -29.8, minZ: -24, maxZ: 23 },
+    entrancePath: { minX: -29.8, maxX: -26.2, minZ: -1.7, maxZ: 1.7 },
+    hedgeNorth: { minX: -24.85, maxX: -24.35, minZ: -12, maxZ: -5 },
+    hedgeSouth: { minX: -24.85, maxX: -24.35, minZ: 9.6, maxZ: 14 },
+  };
+  for (const [name, rect] of Object.entries(exterior)) {
+    if (overlap(plan.lobbyWing, rect)) issues.push(`lobbyWing overlaps ${name}`);
+    if (overlap(plan.mainBlock, rect) && name !== "hedgeNorth" && name !== "hedgeSouth")
+      issues.push(`mainBlock overlaps ${name}`);
+  }
+  // Meeting room must sit inside the reception band, clear of the wing.
+  const m = MEETING_ROOM_PLAN.interior;
+  if (overlap(plan.lobbyWing, m)) issues.push("lobbyWing overlaps meeting room");
+  if (!(m.minX >= plan.receptionAfter.minX && m.maxX <= plan.receptionAfter.maxX))
+    issues.push("meeting room outside reception band");
+  return issues;
+}
+
+// Receptionist greetings: warm, professional, rotating. Time-aware.
+export function receptionGreetings(company, ownerName, ownerTitle, hour) {
+  const part = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+  return [
+    `Welcome to ${company}! How may I help you?`,
+    `${part}! Lovely to see you. Who are you here to meet?`,
+    `${ownerName}, our ${ownerTitle}, is in the cabin — shall I let them know?`,
+    "Meeting room is just there, canteen on the left, research on the right.",
+    "Please take a seat, I will inform the team right away.",
+    `${part}! Welcome in — coffee or tea while you wait?`,
+  ];
+}
+export const RECEPTIONIST = { x: -25.05, z: 2.55, deskX: -24.2, deskZ: 2.55 };

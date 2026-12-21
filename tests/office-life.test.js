@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { speechLines, tourReply, tourStops, cctvFrame, frameIsPacked,
   WINDOW_PLAN, windowOverlapsScreen, staleInfo, markStaleAgents,
   withCctvUnitsHidden, followCamPose, clampFollowPos,
-  MEETING_ROOM_PLAN, meetingWalkways, createDoorState } from "../src/office-life.js";
+  MEETING_ROOM_PLAN, meetingWalkways, createDoorState,
+  AGENT_HEIGHT_TOP, TOP_WALL_HEIGHT, TOP_DOOR_HEIGHT, OFFICE_PLAN,
+  receptionArea, DOOR_CATALOGUE, officePlanIssues } from "../src/office-life.js";
 import { applyEvent } from "../src/events.js";
 
 const SLOTS = [{ side: -1, cx: -9.5 }, { side: -1, cx: -0.5 }, { side: -1, cx: 8.5 },
@@ -230,4 +232,45 @@ test("door: opens on approach, holds, soft-closes after exit", () => {
   const mid = door2.angle;
   for (let i = 0; i < 30; i++) door2.step(1 / 60, true);
   assert.ok(door2.angle > mid, "reopens on approach");
+});
+
+test("layout: office lengthened, reception spacious, zero overlaps", () => {
+  assert.equal(OFFICE_PLAN.lengthBefore, 44.4);
+  assert.equal(OFFICE_PLAN.lengthAfter, 48.4);
+  const r = receptionArea();
+  assert.ok(r.meeting > 20 && r.meeting < 20.6, `meeting ${r.meeting}`);
+  assert.ok(r.after > r.before + 30, `reception ${r.before} -> ${r.after}`);
+  assert.deepEqual(officePlanIssues(), []);
+});
+
+test("top view: wall and door height = agent height + a bit", () => {
+  assert.ok(TOP_WALL_HEIGHT > AGENT_HEIGHT_TOP);
+  assert.ok(TOP_WALL_HEIGHT - AGENT_HEIGHT_TOP <= 0.25, "only a bit above head");
+  assert.equal(TOP_DOOR_HEIGHT, TOP_WALL_HEIGHT);
+});
+
+test("doors: every room + lobby + entrance in catalogue, all animate", () => {
+  assert.equal(DOOR_CATALOGUE.length, 15);
+  assert.equal(DOOR_CATALOGUE.filter((d) => d.kind === "room").length, 8);
+  assert.equal(DOOR_CATALOGUE.filter((d) => d.kind === "entrance").length, 2);
+  assert.equal(DOOR_CATALOGUE.filter((d) => d.kind === "lobby").length, 2);
+  for (const d of DOOR_CATALOGUE) {
+    const door = createDoorState({ openAngle: 1.6 });
+    for (let i = 0; i < 90; i++) door.step(1 / 60, true);
+    assert.equal(door.state, "open", d.name);
+    for (let i = 0; i < 60 * 6; i++) door.step(1 / 60, false);
+    assert.equal(door.state, "closed", d.name);
+  }
+});
+
+test("receptionist: warm rotating greetings, time-aware", async () => {
+  const { receptionGreetings, RECEPTIONIST } = await import("../src/office-life.js");
+  const evening = receptionGreetings("Demo Clan HQ", "Alex", "Founder", 19);
+  assert.match(evening[0], /Welcome to Demo Clan HQ! How may I help you\?/);
+  assert.match(evening[1], /Good evening!/);
+  assert.ok(evening.some((l) => /cabin/.test(l)));
+  assert.ok(evening.some((l) => /Meeting room/.test(l)));
+  const morning = receptionGreetings("Demo Clan HQ", "Alex", "Founder", 9);
+  assert.match(morning[1], /Good morning!/);
+  assert.ok(RECEPTIONIST.x < RECEPTIONIST.deskX, "seated behind desk");
 });

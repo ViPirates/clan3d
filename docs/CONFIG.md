@@ -30,6 +30,7 @@ back to auto mode with a message naming the first error.
 |---|---|---|---|
 | `company` | string | no | Shown on the building sign and HUD. Default `My Clan`. |
 | `owner.name` / `owner.title` | string | no | Person in the owner cabin. Defaults `Owner` / `Founder`. |
+| `receptionist.name` | string | no | Receptionist at the main entrance desk. Default `Mia`. |
 | `workflow` | string[] | no | Your pipeline stages (displayed in docs/panels). |
 | `agents` | array | **yes** | 1–8 shown in the office. |
 | `agents[].id` | string | **yes** | Unique; live events address agents by this id. |

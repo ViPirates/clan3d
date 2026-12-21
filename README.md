@@ -130,7 +130,9 @@ the right room with the right behaviour. A WebSocket endpoint works as well as S
   office is lengthened at the lobby band so reception is spacious, with a
   receptionist who stands, waves and greets arrivals (name via
   `receptionist.name` in `.clan3d.json`). Top-view walls and doors sit just
-  above agent height; walk/CCTV keep full-height walls,
+  above agent height; walk/CCTV keep full-height walls. Windows are real
+  see-through openings — interior frame, exterior facade frame and glass
+  share one catalogue centre/size, no painted window panels,
   canteen with vending machine, rest room with a live
   gaming setup (animated racing game, sofa facing the TV, console + controllers)
 - Small-city exterior: crossroads with traffic lights, moving cars that stop at red, parked

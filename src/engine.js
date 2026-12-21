@@ -4,7 +4,7 @@
 // No personal names, projects, private tasks or credit numbers are baked in.
 import { createSeatAllocator } from './seats.js';
 import { speechLines, tourReply, tourStops, cctvFrame, controllerVisible, reviewLines, createActivityScheduler, withCctvUnitsHidden, followCamPose, clampFollowPos, createDoorState,
-  TOP_WALL_HEIGHT, TOP_DOOR_HEIGHT, DOOR_PANEL_HEIGHT, receptionGreetings, RECEPTIONIST } from './office-life.js';
+  TOP_WALL_HEIGHT, TOP_DOOR_HEIGHT, DOOR_PANEL_HEIGHT, receptionGreetings, RECEPTIONIST, WINDOW_OPENINGS, WALL_LINES } from './office-life.js';
 const THREE = window.THREE;
 export function startOffice(CFG) {
   'use strict';
@@ -286,16 +286,80 @@ export function startOffice(CFG) {
     else box(scene, w + 0.03, 0.12, d, mat(TRIM, 0.6), x, 0.06, z);
   }
   function lintel(x, z, w, d) { box(scene, w, H - 2.42, d, mat(WALL, 0.92), x, 2.42 + (H - 2.42) / 2, z); }
-  /* outer walls */
-  wall(0, -12, 44.4, T, WALL, 'back'); wall(0, 12, 44.4, T, WALL, 'back');
-  wall(22, 0, T, 24.4, WALL, 'back');
-  /* west wall: canteen/research segments stay at x=-22; the lobby band
-     extends 4m west to x=-26 (reception spacious again, meeting room
-     unchanged). Entrance gap z[-1.1,1.1] in the new west wall. */
-  wall(-22, -8, T, 8.4, WALL, 'back'); wall(-22, 8, T, 8.4, WALL, 'back');
-  wall(-26, -2.55, T, 2.9, WALL, 'back'); wall(-26, 2.55, T, 2.9, WALL, 'back');
-  box(scene, T, H - 2.42, 2.2, mat(WALL, 0.92), -26, 2.42 + (H - 2.42) / 2, 0).userData.wallKind = 'back';
-  wall(-24, -4, 4.2, T, WALL, 'back'); wall(-24, 4, 4.2, T, WALL, 'back');
+  /* ===== Real see-through windows =====
+     One opening catalogue (WINDOW_OPENINGS) drives wall segments,
+     interior frame, exterior facade frame and glass: same centre and
+     size on both faces, real holes in the wall, transparent glass.
+     No painted/opaque window panels anywhere. */
+  var windowGroups = [];
+  var realGlassMat = new THREE.MeshLambertMaterial({ color: 0xbfe0f2,
+    transparent: true, opacity: 0.18, side: THREE.DoubleSide, depthWrite: false,
+    emissive: 0x9fc8e0, emissiveIntensity: 0.12 });
+  function realWindow(o) {
+    var line = WALL_LINES[o.wall];
+    var g = new THREE.Group();
+    if (line.axis === 'x') g.position.set(o.at, 0, line.at);
+    else { g.position.set(line.at, 0, o.at); g.rotation.y = Math.PI / 2; }
+    scene.add(g); windowGroups.push(g);
+    /* frame posts/header/sill spanning the wall thickness, mullions,
+       one transparent glass pane in the middle of the opening */
+    var fm = mat(TRIM, 0.45, 0.4);
+    [-1, 1].forEach(function (sgn) {
+      box(g, 0.09, o.h + 0.12, 0.3, fm, sgn * (o.w / 2 + 0.02), o.y, 0).userData.topKeep = true;
+    });
+    box(g, o.w + 0.14, 0.09, 0.3, fm, 0, o.y + o.h / 2 + 0.02, 0).userData.topKeep = true;
+    box(g, o.w + 0.3, 0.07, 0.42, mat(WHITE, 0.6), 0, o.y - o.h / 2 - 0.04, 0).userData.topKeep = true;
+    box(g, 0.055, o.h, 0.06, fm, 0, o.y, 0).userData.topKeep = true;
+    box(g, o.w, 0.055, 0.06, fm, 0, o.y, 0).userData.topKeep = true;
+    var glass = plane(g, o.w, o.h, realGlassMat, 0, o.y, 0);
+    glass.userData.topKeep = true; glass.renderOrder = 4;
+    /* subtle reflection streak, still see-through */
+    var streak = plane(g, o.w * 0.32, o.h * 0.92,
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.07, depthWrite: false, side: THREE.DoubleSide }),
+      -o.w * 0.22, o.y, 0.012);
+    streak.rotation.z = 0.18; streak.userData.topKeep = true; streak.renderOrder = 5;
+    return g;
+  }
+  /* Wall along a line with real openings: full-height segments between
+     openings, solid sill + header boxes over/under each opening. */
+  function wallWithOpenings(wallName, from, to, extraGaps) {
+    var line = WALL_LINES[wallName];
+    var ops = WINDOW_OPENINGS.filter(function (o) { return o.wall === wallName; })
+      .concat(extraGaps || []).sort(function (a, b) { return a.at - b.at; });
+    var cur = from;
+    function seg(a, b) {
+      if (b - a < 0.03) return;
+      if (line.axis === 'x') wall((a + b) / 2, line.at, b - a, T, WALL, 'back');
+      else wall(line.at, (a + b) / 2, T, b - a, WALL, 'back');
+    }
+    ops.forEach(function (o) {
+      if (o.at + o.w / 2 < from || o.at - o.w / 2 > to) return;
+      seg(cur, o.at - o.w / 2);
+      var sillH = o.y - o.h / 2, headY = o.y + o.h / 2;
+      if (line.axis === 'x') {
+        box(scene, o.w, sillH, T, mat(WALL, 0.92), o.at, sillH / 2, line.at).userData.wallKind = 'back';
+        box(scene, o.w, H - headY, T, mat(WALL, 0.92), o.at, (H + headY) / 2, line.at).userData.wallKind = 'back';
+      } else {
+        box(scene, T, sillH, o.w, mat(WALL, 0.92), line.at, sillH / 2, o.at).userData.wallKind = 'back';
+        box(scene, T, H - headY, o.w, mat(WALL, 0.92), line.at, (H + headY) / 2, o.at).userData.wallKind = 'back';
+      }
+      cur = o.at + o.w / 2;
+    });
+    seg(cur, to);
+    /* one collider for the whole wall line (windows are not doors) */
+    if (line.axis === 'x') addCollider((from + to) / 2, line.at, to - from, T);
+    else addCollider(line.at, (from + to) / 2, T, to - from);
+  }
+  /* outer walls with real window openings; lobby band extends 4m west */
+  wallWithOpenings('north', -22.2, 22.2);
+  wallWithOpenings('south', -22.2, 22.2);
+  wallWithOpenings('east', -12.2, 12.2);
+  wallWithOpenings('west', -12.2, -4);
+  wallWithOpenings('west', 4, 12.2);
+  wallWithOpenings('wingNorth', -26.2, -21.9);
+  wallWithOpenings('wingSouth', -26.2, -21.9);
+  wallWithOpenings('wingFront', -4.2, 4.2, [{ at: 0, w: 2.2, h: 2.42, y: 1.21 }]);
+  WINDOW_OPENINGS.forEach(realWindow);
   /* hallway walls with door gaps (door width 1.7 at each room centre) */
   function hallWall(z) {
     var doors = [-9.5, -0.5, 8.5, 17.5], x = -14;
@@ -339,42 +403,52 @@ export function startOffice(CFG) {
       /* columns */
       ctx.fillStyle = '#c4b99f';
       [0, 256, 512, 768, 992].forEach(function (cx) { ctx.fillRect(cx, 40, 32, h - 62); });
-      /* four grouped windows, solid wall between groups */
-      [64, 320, 576, 832].forEach(function (gx, gi) {
-        for (var pane = 0; pane < 2; pane++) {
-          var x = gx + pane * 82, y = 66, ww = 68, wh = 118;
-          var lit = (gi + pane) % 3 === 0;
-          ctx.fillStyle = '#4a4234'; ctx.fillRect(x - 5, y - 5, ww + 10, wh + 10);
-          var grad = ctx.createLinearGradient(x, y, x + ww, y + wh);
-          if (lit) { grad.addColorStop(0, '#fff3cf'); grad.addColorStop(1, '#f2c96b'); }
-          else { grad.addColorStop(0, '#cfe6f4'); grad.addColorStop(0.45, '#7fa6c4'); grad.addColorStop(1, '#4d718c'); }
-          ctx.fillStyle = grad; ctx.fillRect(x, y, ww, wh);
-          ctx.fillStyle = 'rgba(255,255,255,0.45)';
-          ctx.beginPath(); ctx.moveTo(x + 8, y + wh); ctx.lineTo(x + 34, y);
-          ctx.lineTo(x + 50, y); ctx.lineTo(x + 24, y + wh); ctx.closePath(); ctx.fill();
-          ctx.strokeStyle = '#4a4234'; ctx.lineWidth = 4;
-          ctx.beginPath(); ctx.moveTo(x, y + wh / 2); ctx.lineTo(x + ww, y + wh / 2); ctx.stroke();
-          ctx.fillStyle = '#a89c84'; ctx.fillRect(x - 7, y + wh + 5, ww + 14, 7);
-        }
-      });
     });
     facadeTex.wrapS = THREE.RepeatWrapping;
-    function facadePanel(wdt, x, z, ry, repeat) {
+    function facadePanel(wdt, hgt, x, y, z, ry) {
+      if (wdt < 0.03 || hgt < 0.03) return;
       var tex = facadeTex.clone();
       tex.needsUpdate = true;
-      tex.wrapS = THREE.RepeatWrapping; tex.repeat.set(repeat, 1);
-      var m = plane(scene, wdt, 3.4, new THREE.MeshLambertMaterial({ map: tex }), x, 1.7, z, ry);
+      tex.wrapS = THREE.RepeatWrapping; tex.repeat.set(Math.max(0.1, wdt / 11), 1);
+      var m = plane(scene, wdt, hgt, new THREE.MeshLambertMaterial({ map: tex }), x, y, z, ry);
       m.userData.wallKind = 'back';
       return m;
     }
-    facadePanel(44.4, 0, -12.12, Math.PI, 4);
-    facadePanel(44.4, 0, 12.12, 0, 4);
-    facadePanel(8.4, -22.12, -8, -Math.PI / 2, 0.8);
-    facadePanel(8.4, -22.12, 8, -Math.PI / 2, 0.8);
-    facadePanel(8.4, -26.12, 0, -Math.PI / 2, 0.8); /* lobby wing front */
-    facadePanel(4.4, -24, -4.12, Math.PI, 0.45);
-    facadePanel(4.4, -24, 4.12, 0, 0.45);
-    facadePanel(24.4, 22.12, 0, Math.PI / 2, 2.2);
+    /* Cladding segments around the SAME openings as the interior:
+       exterior frame/opening exactly matches interior centre/size. */
+    function facadeWall(wallName, from, to, extraGaps) {
+      var line = WALL_LINES[wallName];
+      var out = wallName === 'north' || wallName === 'wingNorth' ? -0.12
+        : wallName === 'south' || wallName === 'wingSouth' ? 0.12
+        : wallName === 'east' ? 0.12 : -0.12;
+      var ry = wallName === 'north' || wallName === 'wingNorth' ? Math.PI
+        : wallName === 'south' || wallName === 'wingSouth' ? 0
+        : wallName === 'east' ? Math.PI / 2 : -Math.PI / 2;
+      var ops = WINDOW_OPENINGS.filter(function (o) { return o.wall === wallName; })
+        .concat(extraGaps || []).sort(function (a, b) { return a.at - b.at; });
+      var cur = from;
+      function panel(a, b, y0, y1) {
+        var wdt = b - a, hgt = y1 - y0;
+        if (line.axis === 'x') facadePanel(wdt, hgt, (a + b) / 2, (y0 + y1) / 2, line.at + out, ry);
+        else facadePanel(wdt, hgt, line.at + out, (y0 + y1) / 2, (a + b) / 2, ry);
+      }
+      ops.forEach(function (o) {
+        if (o.at + o.w / 2 < from || o.at - o.w / 2 > to) return;
+        panel(cur, o.at - o.w / 2, 0, H);
+        panel(o.at - o.w / 2, o.at + o.w / 2, 0, o.y - o.h / 2);
+        panel(o.at - o.w / 2, o.at + o.w / 2, o.y + o.h / 2, H);
+        cur = o.at + o.w / 2;
+      });
+      panel(cur, to, 0, H);
+    }
+    facadeWall('north', -22.2, 22.2);
+    facadeWall('south', -22.2, 22.2);
+    facadeWall('east', -12.2, 12.2);
+    facadeWall('west', -12.2, -4);
+    facadeWall('west', 4, 12.2);
+    facadeWall('wingNorth', -26.2, -21.9);
+    facadeWall('wingSouth', -26.2, -21.9);
+    facadeWall('wingFront', -4.2, 4.2, [{ at: 0, w: 2.2, h: 2.42, y: 1.21 }]);
     /* parapet rim around the open top */
     box(scene, 44.7, 0.18, 0.34, mat(0x8a7f68, 0.8), 0, 3.46, -12).userData.topHide = true;
     box(scene, 44.7, 0.18, 0.34, mat(0x8a7f68, 0.8), 0, 3.46, 12).userData.topHide = true;
@@ -385,59 +459,6 @@ export function startOffice(CFG) {
     box(scene, 4.4, 0.18, 0.34, mat(0x8a7f68, 0.8), -24, 3.46, 4).userData.topHide = true;
     box(scene, 0.34, 0.18, 24.7, mat(0x8a7f68, 0.8), 22, 3.46, 0).userData.topHide = true;
   })();
-
-  /* windows on outer walls */
-  var glassMat = new THREE.MeshLambertMaterial({ color: 0xcfe4f2, emissive: 0xa9cbe4, emissiveIntensity: 0.75 });
-  function windowUnit(x, z, ry) {
-    var g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = ry; scene.add(g);
-    box(g, 3.4, 1.9, 0.06, mat(TRIM, 0.45, 0.4), 0, 1.95, 0);
-    plane(g, 3.2, 1.7, glassMat, 0, 1.95, 0.045);
-    box(g, 0.06, 1.7, 0.05, mat(TRIM, 0.45, 0.4), 0, 1.95, 0.05);
-    box(g, 3.2, 0.06, 0.05, mat(TRIM, 0.45, 0.4), 0, 1.95, 0.05);
-    /* blind slats top */
-    for (var i = 0; i < 2; i++) box(g, 3.2, 0.09, 0.02, mat(0xe8e2d4, 0.8), 0, 2.7 - i * 0.14, 0.07);
-    box(g, 3.6, 0.07, 0.22, mat(WHITE, 0.6), 0, 0.97, 0.06).userData.topHide = true;
-  }
-  [-18, -9.5, -0.5, 8.5, 17.5].forEach(function (x) { windowUnit(x, -11.88, 0); windowUnit(x, 11.88, Math.PI); });
-  windowUnit(-21.88, -6, Math.PI / 2); windowUnit(-21.88, 6, Math.PI / 2);
-  windowUnit(-24, -3.88, 0); windowUnit(-24, 3.88, Math.PI);
-  windowUnit(21.88, 0, -Math.PI / 2);
-
-  /* Interior windows: framed, opaque daylight glass (sky gradient, sun,
-     distant rooftops painted in — never see-through to the road/cars),
-     placed per room layout clear of boards/TVs (see WINDOW_PLAN in
-     src/office-life.js). Balanced solid wall around them, not a glass cage. */
-  var daylightTex = canvasTex(512, 384, function (ctx, w, h) {
-    var grad = ctx.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0, '#7fb6dd'); grad.addColorStop(0.55, '#cfe8f7'); grad.addColorStop(1, '#eef6ea');
-    ctx.fillStyle = grad; ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = '#fff3c4'; ctx.beginPath(); ctx.arc(w - 92, 72, 34, 0, 7); ctx.fill();
-    ctx.fillStyle = 'rgba(255,255,255,0.85)';
-    [[90, 70], [250, 48], [390, 110]].forEach(function (c) {
-      ctx.beginPath(); ctx.ellipse(c[0], c[1], 58, 17, 0, 0, 7);
-      ctx.ellipse(c[0] + 38, c[1] + 6, 40, 13, 0, 0, 7); ctx.fill();
-    });
-    ctx.fillStyle = 'rgba(90,120,150,0.55)';
-    [[0, 250, 90, 134], [110, 285, 70, 99], [330, 262, 84, 122], [432, 292, 80, 92]].forEach(function (b) {
-      ctx.fillRect(b[0], b[1], b[2], b[3]);
-    });
-    ctx.fillStyle = 'rgba(70,130,80,0.8)'; ctx.fillRect(0, h - 42, w, 42);
-    ctx.fillStyle = 'rgba(255,255,255,0.35)';
-    ctx.beginPath(); ctx.moveTo(60, h); ctx.lineTo(190, 0); ctx.lineTo(250, 0); ctx.lineTo(120, h); ctx.closePath(); ctx.fill();
-  });
-  var daylightMat = new THREE.MeshLambertMaterial({ map: daylightTex,
-    emissive: 0xffffff, emissiveMap: daylightTex, emissiveIntensity: 0.55 });
-  function interiorWindow(parent, x, y, z, ry, w, h) {
-    var g = new THREE.Group(); g.position.set(x, y, z); g.rotation.y = ry || 0; parent.add(g);
-    box(g, w + 0.16, h + 0.16, 0.07, mat(TRIM, 0.45, 0.4), 0, 0, 0);
-    plane(g, w, h, daylightMat, 0, 0, 0.045);
-    box(g, 0.055, h, 0.05, mat(TRIM, 0.45, 0.4), 0, 0, 0.055);
-    box(g, w, 0.055, 0.05, mat(TRIM, 0.45, 0.4), 0, 0, 0.055);
-    for (var i = 0; i < 2; i++)
-      box(g, w, 0.08, 0.02, mat(0xe8e2d4, 0.85), 0, h / 2 - 0.1 - i * 0.13, 0.07);
-    box(g, w + 0.3, 0.07, 0.24, mat(WHITE, 0.6), 0, -h / 2 - 0.1, 0.07);
-    return g;
-  }
 
   /* ================= Animated doors =================
      Shared door system: framed panel on a hinge pivot + handle,
@@ -1233,7 +1254,9 @@ export function startOffice(CFG) {
     g.rotation.y = a.side > 0 ? Math.PI : 0;
     scene.add(g);
     /* accent back wall panel + side stripe */
-    box(g, 8.9, 3.4, 0.06, mat(a.accentHex, 0.92), 0, 1.7, -4.9).userData.wallKind = 'back';
+    box(g, 8.9, 1.08, 0.06, mat(a.accentHex, 0.92), 0, 0.54, -4.9).userData.wallKind = 'back';
+    box(g, 8.9, 0.58, 0.06, mat(a.accentHex, 0.92), 0, 3.11, -4.9).userData.wallKind = 'back';
+    box(g, 4.35, 1.74, 0.06, mat(a.accentHex, 0.92), 0, 1.95, -4.9).userData.wallKind = 'back';
     box(g, 8.9, 0.5, 0.07, mat(0xffffff, 0.9), 0, 0.25, -4.88);
     /* rug */
     rbox(g, 5.6, 0.05, 4.4, 0.01, mat(a.accentHex, 0.98), 0, 0.045, -1.6);
@@ -1253,8 +1276,6 @@ export function startOffice(CFG) {
     });
     var disp = wallScreen(g, 3.48, 1.9, texMat(dispTex, true), 0, 2.32, -4.8, 0, false).screen;
     /* interior windows flanking the wall display, clear of it */
-    interiorWindow(g, -3.15, 1.95, -4.84, 0, 1.9, 1.7);
-    interiorWindow(g, 3.15, 1.95, -4.84, 0, 1.9, 1.7);
     disp.userData.agentId = a.id; clickTargets.push(disp);
     /* main desk + agent */
     desk(g, 0, -2.55, 0, 3.9); roomCollider(a, 0, -2.55, 4.0, 1.0);
@@ -1501,11 +1522,11 @@ export function startOffice(CFG) {
   (function lounge() {
     var cx = LOUNGE.cx;
     var g = new THREE.Group(); g.position.set(cx, 0, 7); g.rotation.y = Math.PI; scene.add(g);
-    box(g, 8.9, 3.4, 0.06, mat(0x51606f, 0.92), 0, 1.7, -4.9).userData.wallKind = 'back';
+    box(g, 8.9, 1.08, 0.06, mat(0x51606f, 0.92), 0, 0.54, -4.9).userData.wallKind = 'back';
+    box(g, 8.9, 0.58, 0.06, mat(0x51606f, 0.92), 0, 3.11, -4.9).userData.wallKind = 'back';
+    box(g, 4.35, 1.74, 0.06, mat(0x51606f, 0.92), 0, 1.95, -4.9).userData.wallKind = 'back';
     box(g, 8.9, 0.5, 0.07, mat(0xffffff, 0.9), 0, 0.25, -4.88);
     box(g, 7.7, 0.04, 8.7, mat(0x9db8a4, 0.98), 0, 0.04, 0); /* calm carpet */
-    interiorWindow(g, -3.15, 1.95, -4.84, 0, 1.9, 1.7);
-    interiorWindow(g, 3.15, 1.95, -4.84, 0, 1.9, 1.7);
     /* gaming rug under sofa + coffee table */
     rbox(g, 4.7, 0.035, 3.6, 0.01, mat(0x334155, 0.98), 0, 0.075, -2.0);
     rbox(g, 4.3, 0.035, 3.2, 0.01, mat(0x475569, 0.98), 0, 0.11, -2.0);
@@ -1607,7 +1628,9 @@ export function startOffice(CFG) {
   (function ownerOffice() {
     var cx = OWNER_OFFICE.cx;
     var g = new THREE.Group(); g.position.set(cx, 0, 7); g.rotation.y = Math.PI; scene.add(g);
-    box(g, 8.9, 3.4, 0.06, mat(0x27324a, 0.92), 0, 1.7, -4.9).userData.wallKind = 'back';
+    box(g, 8.9, 1.08, 0.06, mat(0x27324a, 0.92), 0, 0.54, -4.9).userData.wallKind = 'back';
+    box(g, 8.9, 0.58, 0.06, mat(0x27324a, 0.92), 0, 3.11, -4.9).userData.wallKind = 'back';
+    box(g, 4.35, 1.74, 0.06, mat(0x27324a, 0.92), 0, 1.95, -4.9).userData.wallKind = 'back';
     box(g, 8.9, 0.5, 0.07, mat(0xf5b93f, 0.85), 0, 0.25, -4.88);
     rbox(g, 6.0, 0.05, 4.8, 0.01, mat(0x27324a, 0.98), 0, 0.045, -1.7);
     rbox(g, 5.5, 0.05, 4.3, 0.01, mat(0xe8e2d4, 0.98), 0, 0.095, -1.7);
@@ -1627,8 +1650,6 @@ export function startOffice(CFG) {
     });
     wallScreen(g, 4.1, 2.08, texMat(boardTex, true), 0, 2.18, -4.8, 0, false);
     /* owner cabin: best windows, wider, flanking the permissions board */
-    interiorWindow(g, -3.2, 1.95, -4.84, 0, 2.0, 1.8);
-    interiorWindow(g, 3.2, 1.95, -4.84, 0, 2.0, 1.8);
     /* big manager desk */
     rbox(g, 3.7, 0.09, 1.25, 0.03, mat(0x5b4632, 0.5), 0, 0.76, -2.7);
     box(g, 3.3, 0.68, 0.08, mat(0x3d2f21, 0.6), 0, 0.38, -2.18);
@@ -1864,8 +1885,10 @@ export function startOffice(CFG) {
         wrapText(ctx, (CFG.meetingLines && CFG.meetingLines[1]) || '', 36, 360, w - 72, 46, 2);
       });
       wallScreen(g, 2.55, 1.42, texMat(meetTex, true), -16.5, 2.08, -3.8, 0, true);
-      interiorWindow(g, -18.35, 1.95, -3.86, 0, 0.9, 1.6);
-      interiorWindow(g, -14.65, 1.95, -3.86, 0, 0.9, 1.6);
+      [-18.35, -14.65].forEach(function (ax) {
+        box(g, 1.0, 1.7, 0.06, mat(TRIM, 0.5, 0.4), ax, 1.95, -3.88).userData.topKeep = true;
+        plane(g, 0.88, 1.58, signPlane('Focus', 'Review \u00b7 Decide \u00b7 Ship', '#51606f', 0.88, 1.58), ax, 1.95, -3.84).userData.topKeep = true;
+      });
       /* credenza on west wall south end (clear of door swing + lanes),
          plant NW corner, pendants over the table */
       rbox(g, 0.42, 0.62, 1.5, 0.03, mat(0x2b3442, 0.6), -18.62, 0.33, -0.15);
@@ -2009,7 +2032,9 @@ export function startOffice(CFG) {
   }
   (function canteen() {
     var g = new THREE.Group(); g.position.set(-18, 0, -8); scene.add(g);
-    box(g, 7.9, 3.4, 0.06, mat(0xc2703d, 0.92), 0, 1.7, -3.92).userData.wallKind = 'back';
+    box(g, 7.9, 1.08, 0.06, mat(0xc2703d, 0.92), 0, 0.54, -3.92).userData.wallKind = 'back';
+    box(g, 7.9, 0.58, 0.06, mat(0xc2703d, 0.92), 0, 3.11, -3.92).userData.wallKind = 'back';
+    box(g, 4.5, 1.74, 0.06, mat(0xc2703d, 0.92), -0.48, 1.95, -3.92).userData.wallKind = 'back';
     var tileTex = canvasTex(512, 512, function (ctx, w, h) {
       ctx.fillStyle = '#e8ded0'; ctx.fillRect(0, 0, w, h);
       for (var r = 0; r < 8; r++) for (var c = 0; c < 8; c++) {
@@ -2035,8 +2060,6 @@ export function startOffice(CFG) {
       });
     });
     wallScreen(g, 3.34, 1.7, texMat(menuTex, true), -0.9, 2.18, -3.82, 0, false);
-    interiorWindow(g, 2.7, 1.95, -3.86, 0, 1.8, 1.7);
-    interiorWindow(g, -3.35, 1.95, -3.86, 0, 1.2, 1.7);
     /* round tables + chairs + pendants */
     [[-2.3, 0.1], [0.5, 1.3], [2.3, -0.9]].forEach(function (tp, ti) {
       cyl(g, 0.62, 0.62, 0.06, mat(WHITE, 0.45), tp[0], 0.74, tp[1], 24);
@@ -2059,7 +2082,10 @@ export function startOffice(CFG) {
   /* ================= Research room ================= */
   (function research() {
     var g = new THREE.Group(); g.position.set(-18, 0, 8); g.rotation.y = Math.PI; scene.add(g);
-    box(g, 7.9, 3.4, 0.06, mat(0x2a7f8f, 0.92), 0, 1.7, -3.92).userData.wallKind = 'back';
+    box(g, 7.9, 1.08, 0.06, mat(0x2a7f8f, 0.92), 0, 0.54, -3.92).userData.wallKind = 'back';
+    box(g, 7.9, 0.58, 0.06, mat(0x2a7f8f, 0.92), 0, 3.11, -3.92).userData.wallKind = 'back';
+    box(g, 2.95, 1.74, 0.06, mat(0x2a7f8f, 0.92), -2.48, 1.95, -3.92).userData.wallKind = 'back';
+    box(g, 2.95, 1.74, 0.06, mat(0x2a7f8f, 0.92), 2.48, 1.95, -3.92).userData.wallKind = 'back';
     box(g, 7.85, 0.04, 7.85, mat(0x5b7183, 0.98), 0, 0.04, 0);
     rbox(g, 5.4, 0.05, 4.2, 0.01, mat(0xd8e2e8, 0.98), 0, 0.085, 0.2);
     /* big shared table + chairs */
@@ -2104,8 +2130,7 @@ export function startOffice(CFG) {
     });
     box(g, 0.08, 1.95, 3.0, mat(STEEL, 0.4, 0.6), -3.9, 1.9, -0.4);
     plane(g, 2.76, 1.8, texMat(wbTex, false), -3.85, 1.9, -0.4, Math.PI / 2);
-    /* bookshelves on the back wall + monitor wall */
-    interiorWindow(g, 0, 1.95, -3.86, 0, 1.9, 1.7); /* between the shelves */
+    /* bookshelves on the back wall + monitor wall */ /* between the shelves */
     shelf(g, -2.7, -3.62, 0, 0x2a7f8f); addCollider(-15.3, 11.62, 1.7, 0.6);
     shelf(g, 2.7, -3.62, 0, 0xc2703d); addCollider(-20.7, 11.62, 1.7, 0.6);
     [['Research', -0.88], ['Diagrams', 0.88]].forEach(function (scr) {
@@ -3614,6 +3639,7 @@ export function startOffice(CFG) {
     });
     topScaleObjects.forEach(function (o) { o.scale.setScalar(1 + b * 0.45); });
     animatedDoors.forEach(function (d) { d.pivot.scale.y = 1 - b + b * (TOP_DOOR_HEIGHT / DOOR_PANEL_HEIGHT); });
+    windowGroups.forEach(function (g) { g.scale.y = 1 - b + b * (TOP_WALL_HEIGHT / 2.88); });
     if (permissionRing) permissionRing.material.opacity = 0.35 + b * 0.55;
     scene.background.copy(bgWalk).lerp(bgTop, b);
     if (b > 0) updateLabelScale();
@@ -5125,6 +5151,12 @@ export function startOffice(CFG) {
       return { visibleDuringFeed: during,
         visibleAfterFeed: cctvUnits.filter(function (u) { return u.visible; }).length,
         totalUnits: cctvUnits.length };
+    },
+    windowsState: function () {
+      return { count: windowGroups.length,
+        groups: windowGroups.map(function (g) {
+          return { x: g.position.x, z: g.position.z, scaleY: g.scale.y };
+        }) };
     },
     receptionistState: function () {
       var an = receptionAnim();

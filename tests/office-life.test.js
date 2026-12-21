@@ -274,3 +274,13 @@ test("receptionist: warm rotating greetings, time-aware", async () => {
   assert.match(morning[1], /Good morning!/);
   assert.ok(RECEPTIONIST.x < RECEPTIONIST.deskX, "seated behind desk");
 });
+
+test("windows: real openings, inside/outside aligned, no overlaps", async () => {
+  const { WINDOW_OPENINGS, windowAlignmentIssues } = await import("../src/office-life.js");
+  assert.equal(WINDOW_OPENINGS.length, 25);
+  assert.deepEqual(windowAlignmentIssues(), []);
+  for (const o of WINDOW_OPENINGS) {
+    assert.ok(o.w >= 1.2 && o.h >= 1.7, `${o.wall}@${o.at} size`);
+    assert.ok(o.y - o.h / 2 >= 0.8, "sill above desk height band");
+  }
+});

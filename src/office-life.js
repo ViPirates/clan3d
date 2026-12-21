@@ -470,3 +470,56 @@ export function receptionGreetings(company, ownerName, ownerTitle, hour) {
   ];
 }
 export const RECEPTIONIST = { x: -25.05, z: 2.55, deskX: -24.2, deskZ: 2.55 };
+
+// Real see-through windows: ONE opening catalogue drives wall geometry,
+// interior frame, exterior facade frame and glass — same centre/size on
+// both faces by construction. axis 'x': wall runs along x at fixed z;
+// axis 'z': wall runs along z at fixed x. sill/header from centre y/h.
+const win = (wall, at, w, h = 1.7, y = 1.95) => ({ wall, at, w, h, y });
+export const WINDOW_OPENINGS = [
+  // north wall z=-12: canteen + 4 project rooms (windows flank displays)
+  win("north", -21.35, 1.2), win("north", -15.3, 1.8),
+  ...[-9.5, -0.5, 8.5, 17.5].flatMap((cx) => [win("north", cx - 3.15, 1.9), win("north", cx + 3.15, 1.9)]),
+  // south wall z=12: research + 2 project + rest + owner (wider)
+  win("south", -18, 1.9),
+  ...[-9.5, -0.5, 8.5].flatMap((cx) => [win("south", cx - 3.15, 1.9), win("south", cx + 3.15, 1.9)]),
+  win("south", 17.5 - 3.2, 2.0, 1.8), win("south", 17.5 + 3.2, 2.0, 1.8),
+  // west canteen/research, east hallway end, lobby wing sides + front
+  win("west", -6, 2.2), win("west", 6, 2.2),
+  win("east", 0, 2.2),
+  win("wingNorth", -24, 2.4), win("wingSouth", -24, 2.4),
+  win("wingFront", -2.55, 1.6),
+];
+export const WALL_LINES = {
+  north: { axis: "x", at: -12, from: -22.2, to: 22.2 },
+  south: { axis: "x", at: 12, from: -22.2, to: 22.2 },
+  west: { axis: "z", at: -22, from: -12.2, to: -4 }, // + mirrored segment in engine
+  east: { axis: "z", at: 22, from: -12.2, to: 12.2 },
+  wingNorth: { axis: "x", at: -4, from: -26.2, to: -21.9 },
+  wingSouth: { axis: "x", at: 4, from: -26.2, to: -21.9 },
+  wingFront: { axis: "z", at: -26, from: -4.2, to: 4.2 },
+};
+// Alignment proof: interior frame centre/size == exterior frame
+// centre/size == opening (single source), sill/header inside wall,
+// openings never overlap each other or the entrance gap.
+export function windowAlignmentIssues() {
+  const issues = [];
+  for (const o of WINDOW_OPENINGS) {
+    const sill = o.y - o.h / 2, header = o.y + o.h / 2;
+    if (sill < 0.8 || header > 3.0) issues.push(`${o.wall}@${o.at} sill/header ${sill}/${header}`);
+    const line = WALL_LINES[o.wall];
+    if (o.at - o.w / 2 < line.from + 0.2 && o.wall !== "west") issues.push(`${o.wall}@${o.at} past wall start`);
+    if (o.wall === "wingFront" && Math.abs(o.at) - o.w / 2 < 1.2)
+      issues.push("wingFront window overlaps entrance");
+  }
+  const byWall = {};
+  for (const o of WINDOW_OPENINGS) (byWall[o.wall] ||= []).push(o);
+  for (const [wall, list] of Object.entries(byWall)) {
+    const sorted = [...list].sort((a, b) => a.at - b.at);
+    for (let i = 1; i < sorted.length; i++) {
+      const gap = (sorted[i].at - sorted[i].w / 2) - (sorted[i - 1].at + sorted[i - 1].w / 2);
+      if (gap < 0.5) issues.push(`${wall} windows too close/overlap gap ${gap.toFixed(2)}`);
+    }
+  }
+  return issues;
+}

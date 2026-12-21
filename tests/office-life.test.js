@@ -474,3 +474,45 @@ test("parity: research + receptionist + shared office features in every mode", a
     assert.match(text, /research/, f);
   }
 });
+
+test("scaling: tiers 6/12/18/24 rooms, pairs, length first, floor trigger", async () => {
+  const { planOffice, scalingAuditIssues, SCALING } = await import("../src/scaling.js");
+  const p6 = planOffice({ roomsNeeded: 6, agents: 6 });
+  assert.deepEqual([p6.tier, p6.rooms, p6.floors, p6.lengthM], ["default", 6, 1, 49.8]);
+  assert.equal(p6.playArea, null);
+  const p8 = planOffice({ roomsNeeded: 7, agents: 7 }); // odd -> pair
+  assert.deepEqual([p8.rooms, p8.lengthM], [8, 58.8]);
+  const p12 = planOffice({ roomsNeeded: 12, agents: 12 });
+  assert.deepEqual([p12.tier, p12.floors, p12.lengthM], ["extended", 1, SCALING.maxLengthM]);
+  const p18 = planOffice({ roomsNeeded: 18, agents: 18 });
+  assert.equal(p18.tier, "two-floor"); assert.equal(p18.floors, 2);
+  assert.ok(p18.lengthM <= SCALING.maxLengthM);
+  assert.ok(p18.stairs.route.at(-1).y === SCALING.floorHeightM); // stairs reach floor 2
+  const p24 = planOffice({ roomsNeeded: 24, agents: 24 });
+  assert.deepEqual([p24.rooms, p24.floors, p24.roomsPerFloor], [24, 2, 12]);
+  for (const p of [p6, p8, p12, p18, p24]) assert.deepEqual(scalingAuditIssues(p), []);
+  // parking + city scale with length, never overlap
+  assert.ok(p24.parkingBays > p6.parkingBays);
+  assert.ok(p12.city.eastRoadX > p6.city.eastRoadX);
+  assert.deepEqual(p6.coreRooms, p24.coreRooms); // fixed core
+});
+
+test("scaling: empty room at default size becomes play area, converts back", async () => {
+  const { planOffice } = await import("../src/scaling.js");
+  const { demoOfficeConfig, liveOfficeConfig } = await import("../src/office-config.js");
+  const p = planOffice({ roomsNeeded: 3, agents: 3 });
+  assert.equal(p.tier, "default"); assert.equal(p.playArea.roomIndex, 3);
+  assert.equal(planOffice({ roomsNeeded: 6, agents: 6 }).playArea, null); // converts back
+  // every mode carries a scaling plan (config-driven, same algorithm)
+  assert.equal(demoOfficeConfig().scaling.rooms, 6);
+  let state = { agents: {}, feed: [] };
+  state = applyEvent(state, { type: "agent.started", agentId: "a", name: "A", project: "p1" }).state;
+  const live = liveOfficeConfig(state);
+  assert.ok(live.scaling.playArea, "live small team gets play area");
+  const { readFileSync } = await import("node:fs");
+  const engine = readFileSync(new URL("../src/engine.js", import.meta.url), "utf8");
+  for (const m of ["Play Area", "pool", "setFloorView", "Stairs", "floor2Group"])
+    assert.ok(engine.toLowerCase().includes(m.toLowerCase()), m);
+  const docs = readFileSync(new URL("../docs/OFFICE-SCALING.md", import.meta.url), "utf8");
+  assert.match(docs, /second floor/i); assert.match(docs, /play area/i);
+});

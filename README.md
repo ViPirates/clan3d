@@ -45,6 +45,12 @@ failed = needs you, green = done), and commits fill the activity feed.
 See [docs/SCAN.md](docs/SCAN.md) for exactly what is read and the API budget (~14 requests,
 cached for 10 minutes).
 
+## Smart auto-resizing office
+
+The office grows by need in room pairs (length first, second floor at
+max length, play area when a room is empty at default size), identical
+in every mode. Full standard: [docs/OFFICE-SCALING.md](docs/OFFICE-SCALING.md).
+
 ## Research room behaviour
 
 Any agent whose activity is `research` — demo, GitHub repo scan (docs

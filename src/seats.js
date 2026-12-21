@@ -77,7 +77,8 @@ export const WAITING_SPOTS = [
 // then canteen, then research/learning, then lobby, then waiting queue —
 // exactly that order. Other activities overflow sensibly too.
 export const OVERFLOW_CHAINS = {
-  gaming: ["gaming", "canteen", "research", "lobby"],
+  gaming: ["gaming", "play", "canteen", "research", "lobby"],
+  play: ["play", "gaming", "canteen", "research", "lobby"],
   rest: ["gaming", "canteen", "research", "lobby"],
   canteen: ["canteen", "lobby", "research", "gaming"],
   research: ["research", "meeting", "lobby"],

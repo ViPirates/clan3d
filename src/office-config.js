@@ -4,6 +4,7 @@
 // task and credit it renders comes from this config — nothing personal is
 // baked into the engine.
 import { allocateWorkflow } from "./workflow.js";
+import { planOffice } from "./scaling.js";
 const PALETTE = [
   ["#0e7c86", 0x0e7c86], ["#b45309", 0xb45309], ["#65a30d", 0x65a30d],
   ["#15803d", 0x15803d], ["#c2410c", 0xc2410c], ["#1d4ed8", 0x1d4ed8],
@@ -60,6 +61,8 @@ function baseOffice(fields) {
     activityNote: fields.activityNote || "",
     meetingLines: fields.meetingLines || [],
     mode: fields.mode, allocation: fields.allocation || null,
+    scaling: planOffice({ roomsNeeded: fields.roomsNeeded ?? agents.length,
+      agents: agents.length }),
     demoTour: !!fields.demoTour,
   };
 }
@@ -99,7 +102,7 @@ export function demoOfficeConfig() {
 // ---------- GitHub project scan -> office ----------
 export function scanToOfficeConfig(clan) {
   const scan = clan.scan;
-  const rooms = (clan.rooms || []).slice(0, 6);
+  const rooms = (clan.rooms || []).slice(0, 6); const roomsNeeded = (clan.rooms || []).length;
   const agentsByRoom = {};
   for (const a of clan.agents) if (a.room && !agentsByRoom[a.room]) agentsByRoom[a.room] = a;
   const usedAgents = new Set();
@@ -165,7 +168,7 @@ export function scanToOfficeConfig(clan) {
   }
   const when = new Date().toLocaleString("en-GB", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
   return baseOffice({
-    mode: "repo", company: `${scan.repo.name} HQ`,
+    mode: "repo", roomsNeeded, company: `${scan.repo.name} HQ`,
     badge: `PROJECT SCAN · ${scan.summary.files} FILES · ${scan.summary.folders} FOLDERS`,
     dataLabel: `Scanned ${when}`, camTimeLabel: when,
     owner: { name: clan.owner.name, title: "Repository owner" },
@@ -284,7 +287,7 @@ export function ownerToOfficeConfig(clan, swapBase = "") {
   }
   const when = new Date().toLocaleString("en-GB", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
   return baseOffice({
-    mode: "owner", company: `${p.name} HQ`,
+    mode: "owner", roomsNeeded: clan.listedRepos, company: `${p.name} HQ`,
     badge: `OWNER VIEW · ${clan.listedRepos} REPOS · ${clan.roomRepos.length} ROOMS`,
     dataLabel: `Loaded ${when}`, camTimeLabel: when,
     owner: { name: p.name, title: p.company || (p.type === "Organization" ? "Organization" : "GitHub user") },
@@ -361,7 +364,7 @@ export function liveOfficeConfig(state, opts = {}) {
   ].filter(Boolean).join(" ");
   const when = new Date().toLocaleTimeString("en-GB", { hour: "numeric", minute: "2-digit" });
   return baseOffice({
-    mode: demo ? "demo-workflow" : "live",
+    mode: demo ? "demo-workflow" : "live", roomsNeeded: alloc.rooms.length + alloc.overflowProjects.length,
     company: opts.company || "Agent HQ",
     badge: demo ? "DEMO · SIMULATED CLAUDE WORKFLOW · NOT REAL AGENTS"
       : alloc.totalAgents

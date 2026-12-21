@@ -2,7 +2,8 @@
 // Every company/owner/assistant/room/agent/task/credit rendered here comes
 // from the CFG object passed to startOffice() (see src/office-config.js).
 // No personal names, projects, private tasks or credit numbers are baked in.
-import { createSeatAllocator } from './seats.js';
+import { createSeatAllocator, SEAT_CATALOGUE, WAITING_SPOTS } from './seats.js';
+import { planOffice } from './scaling.js';
 import { speechLines, tourReply, tourStops, cctvFrame, controllerVisible, reviewLines, createActivityScheduler, withCctvUnitsHidden, followCamPose, clampFollowPos, createDoorState,
   TOP_WALL_HEIGHT, TOP_DOOR_HEIGHT, DOOR_PANEL_HEIGHT, receptionGreetings, RECEPTIONIST, WINDOW_OPENINGS, WALL_LINES, planResearchVisit, RESEARCH_SPOTS, researchBubble } from './office-life.js';
 const THREE = window.THREE;
@@ -75,7 +76,25 @@ export function startOffice(CFG) {
   var followCam = { active: false, pos: null, look: null,
     yawOffset: 0, pitchOffset: 0, roomsVisited: [] };
   var permissionWalks = [];
-  var seatAlloc = createSeatAllocator(); /* reserved seats, no overlap */
+  var SCALING = CFG.scaling || planOffice({ roomsNeeded: AGENTS.length, agents: AGENTS.length });
+  var occupiedSlots = {};
+  AGENTS.forEach(function (a) { occupiedSlots[a.roomSlot] = true; });
+  var PLAY_SLOT = null;
+  if (SCALING.playArea) {
+    for (var psi = 0; psi < SLOTS.length; psi++)
+      if (!occupiedSlots[psi]) { PLAY_SLOT = psi; break; }
+  }
+  var playSeats = [];
+  if (PLAY_SLOT != null) {
+    var pslot = SLOTS[PLAY_SLOT], pcz = pslot.side * 7.7;
+    [[-1.6, -1.5], [1.6, -1.5], [-1.6, 1.5], [1.6, 1.5]].forEach(function (off, i) {
+      playSeats.push({ id: 'play-' + (i + 1), zone: 'play',
+        x: pslot.cx + off[0], z: pcz + off[1] * (pslot.side < 0 ? -1 : 1) * -1,
+        yaw: Math.atan2(-off[0], -(off[1] * (pslot.side < 0 ? -1 : 1) * -1)) });
+    });
+  }
+  var seatAlloc = createSeatAllocator(
+    SEAT_CATALOGUE.concat(playSeats), WAITING_SPOTS); /* reserved seats, no overlap */
   var pageStart = Date.now();
   function runtimeSec(a) { return a.startMin * 60 + Math.floor((Date.now() - pageStart) / 1000); }
   function fmtRuntime(a) {
@@ -2165,6 +2184,68 @@ export function startOffice(CFG) {
     plane(scene, 2.4, 0.56, signPlane('Research Room', 'Ideas \u00b7 Tests \u00b7 Proof', '#2a7f8f', 2.4, 0.56), -18, 2.62, 3.86, Math.PI);
   })();
 
+  /* ===== Smart scaling: play area + second floor + staircase =====
+     Plan from CFG.scaling (docs/OFFICE-SCALING.md). Empty room at
+     default size = play area; >12 rooms = second floor shell with
+     staircase, railings, landing, floor-2 CCTV, cutaway toggle. */
+  var floor2Group = null, floorView = 1;
+  if (PLAY_SLOT != null) (function playArea() {
+    var slot = SLOTS[PLAY_SLOT], cx = slot.cx, cz = slot.side * 7.7;
+    var g = new THREE.Group(); scene.add(g);
+    /* pool table */
+    rbox(g, 2.6, 0.18, 1.4, 0.04, mat(0x166534, 0.8), cx, 0.82, cz);
+    rbox(g, 2.8, 0.3, 1.6, 0.05, mat(0x5b4632, 0.7), cx, 0.62, cz);
+    [[-1.2, -0.65], [1.2, -0.65], [-1.2, 0.65], [1.2, 0.65]].forEach(function (o) {
+      box(g, 0.12, 0.55, 0.12, mat(CHARCOAL, 0.6), cx + o[0], 0.28, cz + o[1]);
+    });
+    [0xf8fafc, 0xef4444, 0xf59e0b, 0x3b82f6, 0x111827].forEach(function (c, i) {
+      sph(g, 0.055, mat(c, 0.35), cx - 0.7 + i * 0.32, 0.96, cz + (i % 2 ? 0.22 : -0.18));
+    });
+    addCollider(cx, cz, 2.9, 1.7);
+    /* table tennis */
+    var ttz = cz + slot.side * 2.6;
+    rbox(g, 2.4, 0.08, 1.3, 0.02, mat(0x1d4ed8, 0.6), cx, 0.78, ttz);
+    box(g, 0.04, 0.16, 1.3, mat(0xf8fafc, 0.8), cx, 0.9, ttz);
+    [[-1.05, -0.55], [1.05, -0.55], [-1.05, 0.55], [1.05, 0.55]].forEach(function (o) {
+      box(g, 0.09, 0.74, 0.09, mat(CHARCOAL, 0.6), cx + o[0], 0.37, ttz + o[1]);
+    });
+    addCollider(cx, ttz, 2.5, 1.4);
+    /* stools at reserved play seats + sign + camera */
+    playSeats.forEach(function (s) {
+      cyl(g, 0.3, 0.34, 0.5, mat(0x374151, 0.8), s.x, 0.25, s.z);
+    });
+    roomTopSign(g, 'Play Area', 'Pool \u00b7 Table Tennis', '#16a34a', cx, 2.55, cz, null, 4.6);
+    cameraUnit(g, cx + 3.9, 2.85, cz + slot.side * 3.6, Math.atan2(-3.9, -slot.side * 3.6), 'CAM \u00b7 Play Area');
+  })();
+  if (SCALING.floors > 1) (function secondFloor() {
+    floor2Group = new THREE.Group(); floor2Group.visible = false; scene.add(floor2Group);
+    var g = floor2Group, Y = 3.6;
+    /* slab perimeter + corridor + room shells (cutaway height) */
+    box(g, 44, 0.18, 24, mat(0x9aa7b5, 0.95), 0, Y, 0);
+    for (var i = 0; i < SCALING.roomsPerFloor; i++) {
+      var side = i % 2 === 0 ? -1 : 1, pair = Math.floor(i / 2);
+      var cx = -9.5 + pair * 9, cz = side * 7.1;
+      box(g, 8.6, 2.5, 0.16, mat(WALL, 0.92), cx, Y + 1.25, side * 11.9);
+      box(g, 0.16, 2.5, 9.6, mat(WALL, 0.92), cx - 4.3, Y + 1.25, cz);
+      rbox(g, 2.2, 0.75, 0.9, 0.04, mat(OAK, 0.6), cx, Y + 0.45, side * 9.5);
+      roomTopSign(g, 'Room ' + (i + 1) + ' \u00b7 Floor 2', 'Scaled office', '#51606f',
+        cx, Y + 2.7, cz, null, 4.2);
+    }
+    cameraUnit(g, 20, Y + 2.85, 10, Math.atan2(-20, -10), 'CAM \u00b7 Floor 2');
+    /* staircase in hallway north side: steps, landing, railings */
+    var sg = new THREE.Group(); scene.add(sg);
+    for (var s2 = 0; s2 < 12; s2++)
+      box(sg, 0.42, 0.12 + s2 * 0.3, 1.1, mat(0x8a939e, 0.85),
+        12.2 + s2 * 0.42, (0.12 + s2 * 0.3) / 2, -1.55);
+    box(sg, 1.4, 0.16, 1.1, mat(0x8a939e, 0.85), 17.6, Y - 0.08, -1.55); /* landing */
+    [-2.08, -1.02].forEach(function (rz) {
+      var rail = box(sg, 5.6, 0.06, 0.06, mat(STEEL, 0.4, 0.6), 14.7, 2.6, rz);
+      rail.rotation.z = Math.atan2(Y, 5.04);
+      for (var b = 0; b < 6; b++)
+        box(sg, 0.05, 1.0, 0.05, mat(STEEL, 0.4, 0.6), 12.4 + b * 0.95, 1.2 + b * 0.57, rz);
+    });
+    roomTopSign(sg, 'Stairs \u2191 Floor 2', '', '#f5b93f', 14.7, 3.1, -1.55, null, 3.6);
+  })();
   var movingCars = [];
   /* ===== CITY COORDINATE PLAN (single source of truth, metres) =====
      Roads sit in the gaps between plots; footpaths separate road from plot.
@@ -3946,13 +4027,18 @@ export function startOffice(CFG) {
       return [{ x: 21.6, z: 0 }, { x: 23.0, z: 0 }, { x: 23.0, z: laneZ },
               { x: seat.x, z: laneZ }, end];
     }
+    if (zone === 'play' && PLAY_SLOT != null) {
+      var pcx = SLOTS[PLAY_SLOT].cx, pside = SLOTS[PLAY_SLOT].side;
+      return [{ x: pcx, z: 0 }, { x: pcx, z: pside * 2.7 },
+        { x: seat.x, z: pside * 4.6 }, end];
+    }
     /* lobby sofa: around the coffee table, never through it */
     var aroundX = seat.x < -15.5 ? -17.0 : -14.45;
     return [{ x: -14, z: 0 }, { x: -15.5, z: 1.35 }, { x: aroundX, z: 1.35 },
             { x: aroundX, z: 2.6 }, end];
   }
   var ZONE_LABEL = { gaming: 'Rest room', canteen: 'Canteen', research: 'Research room',
-                     meeting: 'Meeting room', lobby: 'Lobby sofa' };
+                     meeting: 'Meeting room', lobby: 'Lobby sofa', play: 'Play area' };
   /* ===== Research-room randomised behaviour (every mode) =====
      Triggered purely by activity state: any agent arriving at a
      reserved research seat (demo, repo docs room, owner break,
@@ -4216,8 +4302,9 @@ export function startOffice(CFG) {
       var dest = lifeScheduler.pickBreak(a, zoneOccupancy());
       if (!dest) return;
       if (dest === 'review-peer' || dest === 'review-director') { startReview(a, dest); return; }
+      if (dest === 'gaming' && PLAY_SLOT != null && Math.random() < 0.5) dest = 'play';
       var labels = { canteen: 'Coffee break', research: 'Research / learning',
-        lobby: 'Lobby chat', gaming: 'Short game break' };
+        lobby: 'Lobby chat', gaming: 'Short game break', play: 'Play area break' };
       goActivity(a, dest, labels[dest] || dest, function () {
         if (dest === 'canteen') lifeBubble(an, 'Coffee time \u2014 back to ' + a.project + ' soon.', 6);
         if (dest === 'lobby') lifeBubble(an, 'Quick chat break. How is your project going?', 6);
@@ -5284,6 +5371,14 @@ export function startOffice(CFG) {
       refreshActivityUI();
       return true;
     },
+    setFloorView: function (floor) {
+      floorView = floor;
+      if (floor2Group) floor2Group.visible = floor === 2;
+      showToast(floor === 2 ? 'Floor 2 cutaway \u00b7 ' + SCALING.rooms + ' rooms'
+        : 'Floor 1 \u00b7 ' + SCALING.rooms + ' rooms, ' + SCALING.floors + ' floor(s)');
+      return floorView;
+    },
+    scaling: SCALING, playSlot: PLAY_SLOT,
     approvePermission: approvePermission,
     refresh: refreshActivityUI
   };

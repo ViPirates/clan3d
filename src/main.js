@@ -74,6 +74,17 @@ async function bootOffice(officeCfg) {
   engineStarted = true;
   const { startOffice } = await import("./engine.js");
   startOffice(officeCfg);
+  // Smart scaling: floor toggle appears only when the plan has 2+ floors
+  const fb = $("#clanFloorBtn");
+  if (fb && officeCfg.scaling?.floors > 1) {
+    fb.hidden = false;
+    let floor = 1;
+    fb.onclick = () => {
+      floor = floor === 1 ? 2 : 1;
+      window.Clan3DEngine?.setFloorView(floor);
+      fb.textContent = floor === 2 ? "Floor 1" : "Floor 2";
+    };
+  }
 }
 function toast(msg) {
   const t = $("#toast");

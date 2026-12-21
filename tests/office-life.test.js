@@ -376,3 +376,22 @@ test("layout: right-side flower pot removed, no plant/furniture blocks any door 
   assert.ok(meetingLane.minX < 22.4 && meetingLane.maxX > 22.4); // spans door plane
   assert.deepEqual(layoutAuditIssues([...SEAT_CATALOGUE, ...WAITING_SPOTS]), []);
 });
+
+test("layout: reception desk shifted back, entrance walkway clear and measured", async () => {
+  const { RECEPTIONIST } = await import("../src/office-life.js");
+  const desk = FURNITURE_RECTS.find((f) => f.name === "receptionDesk");
+  // Desk moved back (east, away from entrance x=-22): foyer depth to
+  // the desk's west edge is now >= 1.6m (was ~1.07m), proper entry room.
+  assert.ok(desk.minX - (-22) >= 1.6, `foyer depth ${desk.minX + 22}`);
+  // Entrance -> corridor path (z[-1.1,1.1] lane) stays clear of the desk
+  assert.ok(desk.minZ > 1.1, "desk clear of entrance lane");
+  const northSofa = FURNITURE_RECTS.find((f) => f.name === "northSofa");
+  assert.ok(desk.minZ - northSofa.maxZ >= 3.4, "clear walking band entrance->corridor");
+  // Receptionist seat/label moved with desk, still behind it, greeting
+  // trigger (4.6m from desk) still covers the entrance.
+  assert.equal(RECEPTIONIST.deskX, (desk.minX + desk.maxX) / 2);
+  assert.ok(RECEPTIONIST.x < RECEPTIONIST.deskX, "seated behind desk");
+  assert.ok(Math.hypot(-22 - RECEPTIONIST.deskX, 0 - RECEPTIONIST.deskZ) < 4.6,
+    "entrance within greeting range");
+  assert.deepEqual(layoutAuditIssues([...SEAT_CATALOGUE, ...WAITING_SPOTS]), []);
+});

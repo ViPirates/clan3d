@@ -1756,7 +1756,7 @@ export function startOffice(CFG) {
     box(g, 0.09, 1.45, 2.95, mat(TRIM, 0.5, 0.3), -21.86, 2.05, 2.6);
     plane(g, 2.8, 1.32, texMat(signTex, true), -21.8, 2.05, 2.6, Math.PI / 2);
     /* reception desk (north side, facing south-east) */
-    var rd = new THREE.Group(); rd.position.set(-20.3, 0, 2.6); rd.rotation.y = Math.PI / 2; g.add(rd);
+    var rd = new THREE.Group(); rd.position.set(-19.75, 0, 2.6); /* shifted back from entrance for entry room */ rd.rotation.y = Math.PI / 2; g.add(rd);
     rbox(rd, 2.6, 1.08, 0.95, 0.06, mat(0x2b3242, 0.7), 0, 0.54, 0);
     rbox(rd, 2.8, 0.08, 1.1, 0.03, mat(OAK, 0.5), 0, 1.12, 0);
     box(rd, 2.2, 0.5, 0.05, mat(0xf5b93f, 0.6), 0, 0.62, 0.5);
@@ -1767,8 +1767,8 @@ export function startOffice(CFG) {
     rbox(rd, 0.11, 0.045, 0.17, 0.02, mat(0x23272e, 0.55), -0.05, 1.19, -0.3);
     rbox(rd, 0.11, 0.045, 0.17, 0.02, mat(0x23272e, 0.55), 1.15, 1.19, -0.3);
     plant(rd, 0, 0.28, 0.36, 1.16);
-    addCollider(-20.3, 2.6, 1.25, 2.9);
-    officeChair(g, -21.3, 3.5, Math.PI / 2, 0x374151); addCollider(-21.3, 3.5, 0.7, 0.7);
+    addCollider(-19.75, 2.6, 1.25, 2.9);
+    officeChair(g, -20.75, 3.5, Math.PI / 2, 0x374151); addCollider(-20.75, 3.5, 0.7, 0.7);
     /* Receptionist: elegant, professional, master at greetings.
        Seated behind the desk facing the entrance/lobby (east). */
     (function receptionist() {
@@ -1801,8 +1801,8 @@ export function startOffice(CFG) {
       var skirt = cyl(an.body, 0.24, 0.34, 0.42, mat(0x27324a, 0.7), 0, 0.42, 0.02);
       skirt.scale.z = 0.85;
       /* desk phone she answers between greetings */
-      rbox(g, 0.34, 0.07, 0.26, 0.02, mat(0x1c2129, 0.5), -20.05, 1.2, 3.4);
-      box(g, 0.3, 0.05, 0.07, mat(0x2b3242, 0.5), -20.05, 1.26, 3.29);
+      rbox(g, 0.34, 0.07, 0.26, 0.02, mat(0x1c2129, 0.5), -19.5, 1.2, 3.4);
+      box(g, 0.3, 0.05, 0.07, mat(0x2b3242, 0.5), -19.5, 1.26, 3.29);
       addCollider(RECEPTIONIST.x, RECEPTIONIST.z, 0.8, 0.8);
     })();
     /* north waiting corner: sofa + coffee table shifted LEFT (west)
@@ -1811,7 +1811,7 @@ export function startOffice(CFG) {
     rbox(g, 1.4, 0.07, 0.75, 0.02, mat(OAK, 0.55), -19.7, 0.44, -1.8);
     box(g, 1.15, 0.4, 0.5, mat(CHARCOAL, 0.6), -19.7, 0.2, -1.8); addCollider(-19.7, -1.8, 1.5, 0.85);
     plant(g, -21.55, -3.5, 1.0); addCollider(-21.55, -3.5, 0.6, 0.6);
-    plant(g, -19.35, 3.55, 0.9); addCollider(-19.35, 3.55, 0.5, 0.5);
+    plant(g, -21.55, 3.55, 0.9); addCollider(-21.55, 3.55, 0.5, 0.5); /* moved to west wall, clear of shifted desk */
     /* south waiting sofa outside the research room: shifted east and
        narrowed (x[-16.8,-14.2]) so it never covers the research door
        gap x[-18.85,-17.15], its swing or the entry path */

@@ -522,14 +522,14 @@ const rect = (name, cx, cz, w, d) =>
 // Every free-standing furniture footprint near a door / in the lobby,
 // canteen, research and meeting rooms (world metres, engine-matched).
 export const FURNITURE_RECTS = [
-  rect("receptionDesk", -20.3, 2.6, 0.95, 2.6),
-  rect("receptionChair", -21.3, 3.5, 0.7, 0.7),
+  rect("receptionDesk", -19.75, 2.6, 0.95, 2.6),
+  rect("receptionChair", -20.75, 3.5, 0.7, 0.7),
   rect("northSofa", -19.7, -2.85, 2.8, 1.1),
   rect("northCoffeeTable", -19.7, -1.8, 1.5, 0.85),
   rect("northPlant", -21.55, -3.5, 0.6, 0.6),
   rect("southSofa", -15.5, 3.35, 2.6, 1.1),
   rect("southCoffeeTable", -15.5, 2.15, 1.5, 0.85),
-  rect("southPlant", -19.35, 3.55, 0.5, 0.5),
+  rect("southPlant", -21.55, 3.55, 0.5, 0.5),
   rect("canteenCounter", -18.9, -11.35, 5.0, 1.05),
   rect("vendingMachine", -14.58, -10.5, 0.85, 1.2),
   rect("canteenTable1", -20.3, -7.9, 1.15, 1.15),
@@ -629,7 +629,7 @@ export function receptionGreetings(company, ownerName, ownerTitle, hour) {
     `${part}! Welcome in — coffee or tea while you wait?`,
   ];
 }
-export const RECEPTIONIST = { x: -21.1, z: 2.6, deskX: -20.3, deskZ: 2.6 };
+export const RECEPTIONIST = { x: -20.55, z: 2.6, deskX: -19.75, deskZ: 2.6 };
 
 // Real see-through windows: ONE opening catalogue drives wall geometry,
 // interior frame, exterior facade frame and glass — same centre/size on

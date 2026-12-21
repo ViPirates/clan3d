@@ -57,3 +57,32 @@ test("refresh: HUD button + updated label exist in index, wired in main", () => 
   assert.match(main, /planRefresh/);
   assert.match(main, /clanRefreshBtn.*onclick|onclick.*refreshOffice/s);
 });
+
+test("stale warning: hidden while fresh, shown when old, snoozed after refresh/dismiss", async () => {
+  const { staleWarningState, staleSnoozeUntil, STALE_WARN_AFTER_MS, STALE_SNOOZE_MS } =
+    await import("../src/refresh.js");
+  const now = 1_800_000_000_000;
+  assert.equal(staleWarningState({ updatedAt: null, now }).show, false);
+  assert.equal(staleWarningState({ updatedAt: now - 60000, now }).show, false);
+  const old = now - STALE_WARN_AFTER_MS - 60000;
+  assert.equal(staleWarningState({ updatedAt: old, now }).show, true);
+  // Refresh completed / dismiss tapped -> snoozed for the session
+  const until = staleSnoozeUntil(now);
+  assert.equal(until, now + STALE_SNOOZE_MS);
+  assert.equal(staleWarningState({ updatedAt: old, now, snoozedUntil: until }).show, false);
+  assert.equal(staleWarningState({ updatedAt: old, now: now + 10 * 60000, snoozedUntil: until }).show, false);
+  // Returns only after the long snooze interval if data is still old
+  assert.equal(staleWarningState({ updatedAt: old, now: until + 1000, snoozedUntil: until }).show, true);
+  // Genuinely newer data resets age -> hidden even after snooze expiry
+  assert.equal(staleWarningState({ updatedAt: until, now: until + 60000, snoozedUntil: until }).show, false);
+});
+
+test("stale warning: banner + dismiss X in index, snooze wired in main", () => {
+  const index = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  const main = readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
+  assert.match(index, /id="clanStaleBanner"[^>]*hidden/);
+  assert.match(index, /id="clanStaleDismiss"/);
+  assert.match(main, /clanStaleDismiss.*onclick = snoozeStaleWarning/);
+  assert.match(main, /STALE_SNOOZE_KEY/);
+  assert.match(main, /snoozeStaleWarning\(\)/);
+});

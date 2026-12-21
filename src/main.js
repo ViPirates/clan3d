@@ -11,7 +11,7 @@ import { parseLocationRoute, parseSwapInput, swapUrlFor, bookmarkletCode,
 import { demoOfficeConfig, scanToOfficeConfig, configToOfficeConfig, ownerToOfficeConfig, liveOfficeConfig, engineActivityFor, esc } from "./office-config.js";
 import { applyEvent } from "./events.js";
 import { markStaleAgents, STALE_DEFAULT_MS } from "./office-life.js";
-import { planRefresh, cacheKeysToClear, formatUpdated, refreshFeedback, REFRESH_MARKER } from "./refresh.js";
+import { planRefresh, cacheKeysToClear, formatUpdated, refreshFeedback, REFRESH_MARKER, staleWarningState, staleSnoozeUntil } from "./refresh.js";
 
 window.THREE = THREE;
 const $ = (s) => document.querySelector(s);
@@ -35,6 +35,31 @@ function markUpdated(at = Date.now()) {
   lastUpdatedAt = at;
   const el = $("#clanUpdated");
   if (el) el.textContent = formatUpdated(lastUpdatedAt);
+  updateStaleBanner();
+}
+// Stale warning: snoozed for the session after a completed Refresh or
+// a dismiss tap; only the small updated-time label remains. Storage
+// failures must never break the office — snooze falls back to memory.
+const STALE_SNOOZE_KEY = "clan3d.staleSnoozedUntil";
+let staleSnoozedUntilMem = 0;
+function staleSnoozedUntil() {
+  try { return Math.max(staleSnoozedUntilMem,
+    Number(sessionStorage.getItem(STALE_SNOOZE_KEY)) || 0); }
+  catch { return staleSnoozedUntilMem; }
+}
+function snoozeStaleWarning() {
+  staleSnoozedUntilMem = staleSnoozeUntil();
+  try { sessionStorage.setItem(STALE_SNOOZE_KEY, String(staleSnoozedUntilMem)); } catch {}
+  updateStaleBanner();
+}
+function updateStaleBanner() {
+  const banner = $("#clanStaleBanner");
+  if (!banner) return;
+  const { show } = staleWarningState({ updatedAt: lastUpdatedAt,
+    snoozedUntil: staleSnoozedUntil() });
+  banner.hidden = !show;
+  if (show) $("#clanStaleText").textContent =
+    `Data may be stale · ${formatUpdated(lastUpdatedAt)} · tap Refresh`;
 }
 setInterval(() => { if (lastUpdatedAt) markUpdated(lastUpdatedAt); }, 30000);
 function rememberSelection(sel) {
@@ -167,6 +192,7 @@ async function openRepo(route) {
       (clan.scan.fromCache ? " (session cache)" : ` · ${clan.scan.requestsUsed} API requests`));
     if (sessionStorage.getItem("clan3d.justRefreshed")) {
       sessionStorage.removeItem("clan3d.justRefreshed");
+      snoozeStaleWarning();
       toast(refreshFeedback({ mode: "repo", ok: true,
         requestsUsed: clan.scan.requestsUsed, rateRemaining: clan.scan.rateRemaining }));
     }
@@ -207,6 +233,7 @@ async function openOwner(route) {
       (clan.includesPrivate ? " · private included" : ""));
     if (sessionStorage.getItem("clan3d.justRefreshed")) {
       sessionStorage.removeItem("clan3d.justRefreshed");
+      snoozeStaleWarning();
       toast(refreshFeedback({ mode: "owner", ok: true,
         requestsUsed: clan.requestsUsed, rateRemaining: clan.rateRemaining }));
     }
@@ -498,7 +525,8 @@ function sweepStaleAgents() {
   const changed = markStaleAgents(eventState.agents, Date.now(), staleTimeoutMs());
   for (const id of changed) {
     const a = eventState.agents[id];
-    toast(`${a.name || id} went quiet — ${a.lastEventLabel} (stale)`);
+    if (Date.now() >= staleSnoozedUntil())
+      toast(`${a.name || id} went quiet — ${a.lastEventLabel} (stale)`);
     if (currentMode === "live" || currentMode === "demo-workflow") syncLiveAgents();
     window.Clan3DEngine?.applyAgentUpdate(id, { state: "quiet", activity: "gaming",
       label: `Quiet · ${a.lastEventLabel}` });
@@ -675,6 +703,7 @@ async function refreshOffice() {
   const btn = $("#clanRefreshBtn");
   if (plan.action === "none") { toast(plan.label); return; }
   refreshing = true;
+  const banner = $("#clanStaleBanner"); if (banner) banner.hidden = true;
   btn.disabled = true; btn.classList.add("spinning"); btn.setAttribute("aria-busy", "true");
   toast(plan.label);
   try {
@@ -689,12 +718,14 @@ async function refreshOffice() {
         cacheKeysToClear(Object.keys(sessionStorage))
           .forEach(k => sessionStorage.removeItem(k));
         sessionStorage.setItem("clan3d.justRefreshed", String(Date.now()));
+        sessionStorage.setItem(STALE_SNOOZE_KEY, String(staleSnoozeUntil()));
       } catch { /* refresh continues without cache clearing */ }
       await new Promise(r => setTimeout(r, 350)); // let the spin show
       location.reload();
       return;
     }
     if (plan.action === "restart-demo") {
+      snoozeStaleWarning();
       await new Promise(r => setTimeout(r, 350));
       location.href = swapOrigin + basePath + "?demo=" + plan.demo;
       return;
@@ -706,13 +737,14 @@ async function refreshOffice() {
       await Promise.race([wait, new Promise(r => setTimeout(r, 4500))]);
       liveBootResolve = null;
       if (!opened && !snapshot) throw new Error("event server did not respond");
-      syncLiveAgents(); sweepStaleAgents(); markUpdated();
+      syncLiveAgents(); sweepStaleAgents(); markUpdated(); snoozeStaleWarning();
       toast(refreshFeedback({ mode: "live", ok: true,
         agents: Object.keys(eventState?.agents || {}).length }));
     }
   } catch (e) {
     toast(refreshFeedback({ mode: currentMode, ok: false, error: e.message }));
   } finally {
+    updateStaleBanner(); // failure: warning returns only if still stale + not snoozed
     refreshing = false;
     btn.disabled = false; btn.classList.remove("spinning"); btn.setAttribute("aria-busy", "false");
   }
@@ -727,6 +759,7 @@ $("#clanSearchBtn").onclick = () => showSearch();
 $("#clanHelpBtn").onclick = showHelp;
 $("#clanDemoBtn").onclick = goDemo;
 $("#clanRefreshBtn").onclick = refreshOffice;
+$("#clanStaleDismiss").onclick = snoozeStaleWarning;
 
 const params = new URLSearchParams(location.search);
 const liveUrl = params.get("live") || params.get("events");

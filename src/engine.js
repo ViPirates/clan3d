@@ -2694,7 +2694,7 @@ export function startOffice(CFG) {
       });
     });
     plant(scene, 20.9, -1.25, 0.95); addCollider(20.9, -1.25, 0.55, 0.55);
-    plant(scene, 20.9, 1.25, 0.95); addCollider(20.9, 1.25, 0.55, 0.55);
+    /* right-side hallway flower pot removed: it blocked the meeting-room door approach */
     plant(scene, -13.2, -1.3, 0.85); addCollider(-13.2, -1.3, 0.5, 0.5);
     plant(scene, -13.2, 1.3, 0.85); addCollider(-13.2, 1.3, 0.5, 0.5);
     var pl1 = new THREE.PointLight(0xfff1da, 13, 14, 1.9); pl1.position.set(-4, 3.0, 0); scene.add(pl1);

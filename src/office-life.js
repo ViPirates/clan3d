@@ -505,6 +505,18 @@ export function doorSwingRect(door) {
   }
   return { minX, maxX, minZ, maxZ };
 }
+// Entry lane: the doorway-width strip extending 0.7m on BOTH sides of
+// the door plane. No plant/furniture/seat may sit in it — a pot beside
+// a door must never block walking through it.
+export function doorEntryRect(door) {
+  const tip = { x: door.hinge.x + door.dir.x * door.width,
+    z: door.hinge.z + door.dir.z * door.width };
+  const px = -door.dir.z * 0.7, pz = door.dir.x * 0.7;
+  const pts = [door.hinge, tip].flatMap((p) => [
+    { x: p.x + px, z: p.z + pz }, { x: p.x - px, z: p.z - pz }]);
+  return { minX: Math.min(...pts.map((p) => p.x)), maxX: Math.max(...pts.map((p) => p.x)),
+    minZ: Math.min(...pts.map((p) => p.z)), maxZ: Math.max(...pts.map((p) => p.z)) };
+}
 const rect = (name, cx, cz, w, d) =>
   ({ name, minX: cx - w / 2, maxX: cx + w / 2, minZ: cz - d / 2, maxZ: cz + d / 2 });
 // Every free-standing furniture footprint near a door / in the lobby,
@@ -535,7 +547,6 @@ export const FURNITURE_RECTS = [
     rect(`meetingChairS${x}`, x, 0.95, 0.5, 0.5),
     rect(`meetingChairN${x}`, x, -0.95, 0.5, 0.5)]),
   rect("hallPlantE1", 20.9, -1.25, 0.55, 0.55),
-  rect("hallPlantE2", 20.9, 1.25, 0.55, 0.55),
   rect("hallPlantW1", -13.2, -1.3, 0.5, 0.5),
   rect("hallPlantW2", -13.2, 1.3, 0.5, 0.5),
 ];
@@ -564,11 +575,17 @@ export function layoutAuditIssues(seats = []) {
         issues.push(`${FURNITURE_RECTS[i].name} overlaps ${FURNITURE_RECTS[j].name}`);
   for (const door of DOOR_GEOMETRY) {
     const swing = doorSwingRect(door);
-    for (const f of FURNITURE_RECTS)
+    const lane = doorEntryRect(door);
+    for (const f of FURNITURE_RECTS) {
       if (hit(f, swing)) issues.push(`${f.name} in ${door.name} door swing`);
-    for (const s of seats)
+      if (hit(f, lane)) issues.push(`${f.name} blocks ${door.name} door entry`);
+    }
+    for (const s of seats) {
       if (hit(rect(s.id, s.x, s.z, 0.6, 0.6), swing))
         issues.push(`seat ${s.id} in ${door.name} door swing`);
+      if (hit(rect(s.id, s.x, s.z, 0.6, 0.6), lane))
+        issues.push(`seat ${s.id} blocks ${door.name} door entry`);
+    }
   }
   const obstacles = {
     mainBlock: OFFICE_PLAN.mainBlock, meetingWing: OFFICE_PLAN.meetingWing,

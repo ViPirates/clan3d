@@ -358,3 +358,21 @@ test("layout: zero overlap — furniture, seats, all 15 door swings, parking", (
   assert.deepEqual(layoutAuditIssues([...SEAT_CATALOGUE, ...WAITING_SPOTS]), []);
   assert.deepEqual(officePlanIssues(), []);
 });
+
+test("layout: right-side flower pot removed, no plant/furniture blocks any door entry", async () => {
+  const { doorEntryRect } = await import("../src/office-life.js");
+  const { readFileSync } = await import("node:fs");
+  // The pot that blocked the meeting-room door approach is gone everywhere
+  assert.equal(FURNITURE_RECTS.find((f) => f.name === "hallPlantE2"), undefined);
+  const engine = readFileSync(new URL("../src/engine.js", import.meta.url), "utf8");
+  assert.doesNotMatch(engine, /plant\(scene, 20\.9, 1\.25/);
+  // Entry lanes exist for all 15 doors and the full audit (swing + entry) is clean
+  assert.equal(DOOR_GEOMETRY.length, 15);
+  for (const d of DOOR_GEOMETRY) {
+    const lane = doorEntryRect(d);
+    assert.ok(lane.maxX > lane.minX && lane.maxZ > lane.minZ, d.name);
+  }
+  const meetingLane = doorEntryRect(DOOR_GEOMETRY.find((d) => d.name === "meeting"));
+  assert.ok(meetingLane.minX < 22.4 && meetingLane.maxX > 22.4); // spans door plane
+  assert.deepEqual(layoutAuditIssues([...SEAT_CATALOGUE, ...WAITING_SPOTS]), []);
+});

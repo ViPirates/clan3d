@@ -60,3 +60,23 @@ export function refreshFeedback({ mode, ok, requestsUsed = null,
     return `Live snapshot refreshed · ${agents ?? 0} agent${agents === 1 ? "" : "s"} connected`;
   return "Demo restarted (simulated data)";
 }
+
+// Stale-data warning: shown only when data is genuinely old AND the
+// user has not snoozed it. A completed Refresh or tapping the dismiss
+// X snoozes it for the session (STALE_SNOOZE_MS); the small
+// "Updated HH:MM" label stays as the only freshness indicator. It
+// returns only after the long snooze interval if data is still old —
+// newer data resets the age, so it stays hidden while fresh.
+export const STALE_WARN_AFTER_MS = 15 * 60 * 1000;
+export const STALE_SNOOZE_MS = 30 * 60 * 1000;
+export function staleSnoozeUntil(now = Date.now()) {
+  return now + STALE_SNOOZE_MS;
+}
+export function staleWarningState({ updatedAt = null, now = Date.now(),
+  snoozedUntil = 0 } = {}) {
+  if (!updatedAt) return { show: false, reason: "no-data" };
+  if (now - updatedAt <= STALE_WARN_AFTER_MS)
+    return { show: false, reason: "fresh" };
+  if (now < snoozedUntil) return { show: false, reason: "snoozed" };
+  return { show: true, reason: "stale" };
+}

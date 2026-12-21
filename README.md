@@ -53,6 +53,9 @@ real data for the current mode: GitHub owner/repo offices clear the
 shown), live mode reconnects to the event server and waits for a fresh
 snapshot, and demo modes restart the labelled simulated state. It never
 invents fresher data than the source provides.
+If data ages past 15 minutes a small stale-data warning appears; a
+completed Refresh or its dismiss ✕ snoozes it for the session (30
+minutes), leaving only the updated-time label.
 
 ## Quick start
 

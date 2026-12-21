@@ -128,6 +128,10 @@
 
 
   <!-- Clan3D chrome: direct office entry; search/help/files/settings panels (engine HUD above) -->
+  <div id="clanStaleBanner" class="glass" role="status" hidden>
+    <span id="clanStaleText">Data may be stale</span>
+    <button id="clanStaleDismiss" aria-label="Dismiss stale data warning">✕</button>
+  </div>
   <nav id="clanBar">
     <span id="clanUpdated" class="glass" aria-live="polite">Not updated yet</span>
     <button id="clanRefreshBtn" class="glass" aria-label="Refresh office data" aria-busy="false"><span id="clanRefreshIcon" aria-hidden="true">⟳</span> Refresh</button>

@@ -14,6 +14,17 @@
 #clanRefreshIcon { display: inline-block; }
 #clanRefreshBtn.spinning #clanRefreshIcon { animation: clanSpin 0.8s linear infinite; }
 @keyframes clanSpin { to { transform: rotate(360deg); } }
+#clanStaleBanner {
+  position: fixed; right: 10px; bottom: calc(max(env(safe-area-inset-bottom, 0px), 10px) + 56px);
+  z-index: 41; display: flex; align-items: center; gap: 8px; max-width: calc(100vw - 20px);
+  color: #fde68a; border: 1px solid rgba(245,158,11,0.45); border-radius: 999px;
+  padding: 7px 8px 7px 13px; font-size: 12.5px; font-weight: 600; pointer-events: none;
+}
+#clanStaleBanner[hidden] { display: none; }
+#clanStaleDismiss {
+  pointer-events: auto; cursor: pointer; background: transparent; border: 0;
+  color: #fde68a; font-size: 14px; line-height: 1; padding: 4px 6px;
+}
 #clanUpdated {
   color: #cbd5e1; border-radius: 999px; padding: 10px 12px; font-size: 12.5px;
   font-weight: 600; border: 1px solid rgba(255,255,255,0.14); align-self: center;

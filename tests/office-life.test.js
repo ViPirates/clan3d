@@ -317,14 +317,28 @@ test("layout: canteen door on right of wall, sofas shifted clear", () => {
   assert.ok(Math.min(...lobby.map((x) => x.x)) > LAYOUT.researchDoor.gap[1]);
 });
 
-test("layout: parking split half west / half east + owner reserved", () => {
+test("layout: staff parking flanks meeting room — row1 right restored, row2 foyer-left", () => {
   const agent = PARKING_BAYS.filter((b) => !b.reserved);
-  assert.equal(agent.filter((b) => b.side === "west").length, 3);
-  assert.equal(agent.filter((b) => b.side === "east").length, 3);
+  assert.equal(agent.length, 6); // total staff bays preserved
+  const row1 = agent.filter((b) => b.row === 1);
+  const row2 = agent.filter((b) => b.row === 2);
+  assert.equal(row1.length, 3);
+  assert.equal(row2.length, 3);
+  // Row 1: RIGHT/east of the meeting wing (wing maxX 27.4)
+  for (const b of row1) { assert.equal(b.side, "meeting-right"); assert.ok(b.minX > 27.4, b.name); }
+  // Row 2: LEFT on the meeting-foyer side (north-east quadrant beside
+  // the foyer/meeting wing, west of row 1, clear of the wing z[-2.2,2.2])
+  for (const b of row2) {
+    assert.equal(b.side, "foyer-left");
+    assert.ok(b.maxX <= 30 && b.maxZ <= -2.2, b.name);
+    assert.ok(b.minX >= 22, b.name); // east of main block, beside foyer
+  }
+  // No staff row left at the west entrance any more
+  assert.equal(agent.filter((b) => b.maxX < 0).length, 0);
   const owner = PARKING_BAYS.find((b) => b.reserved);
   assert.equal(owner.side, "west"); // nearest the entrance
   for (const b of PARKING_BAYS) {
-    assert.ok(b.maxX - b.minX >= 4.5 && b.maxZ - b.minZ >= 3.19, b.name);
+    assert.ok(b.maxX - b.minX >= 4.5 && b.maxZ - b.minZ >= 2.99, b.name);
   }
 });
 

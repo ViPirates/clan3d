@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { speechLines, tourReply, tourStops, cctvFrame, frameIsPacked,
   WINDOW_PLAN, windowOverlapsScreen, staleInfo, markStaleAgents,
-  withCctvUnitsHidden, followCamPose, clampFollowPos } from "../src/office-life.js";
+  withCctvUnitsHidden, followCamPose, clampFollowPos,
+  MEETING_ROOM_PLAN, meetingWalkways, createDoorState } from "../src/office-life.js";
 import { applyEvent } from "../src/events.js";
 
 const SLOTS = [{ side: -1, cx: -9.5 }, { side: -1, cx: -0.5 }, { side: -1, cx: 8.5 },
@@ -186,4 +187,47 @@ test("follow cam: collision pull-back never leaves camera inside a wall", () => 
   const boxed = clampFollowPos(director, desired, () => true);
   assert.deepEqual([boxed.x, boxed.z], [0, 0]);
   assert.ok(boxed.y >= 2.9);
+});
+
+test("meeting room: enlarged enclosed plan, walkways >= 0.88m every side", () => {
+  const w = meetingWalkways();
+  assert.ok(Math.abs(w.width - 4.8) < 0.01, `width ${w.width}`);
+  assert.ok(Math.abs(w.depth - 4.22) < 0.01, `depth ${w.depth}`);
+  for (const side of ["south", "north", "west", "east"])
+    assert.ok(w[side] >= 0.88, `${side} walkway ${w[side]}`);
+  // six seats inside the room, clear of the table footprint
+  const { interior: r, table: t } = MEETING_ROOM_PLAN;
+  assert.equal(MEETING_ROOM_PLAN.seats.length, 6);
+  for (const seat of MEETING_ROOM_PLAN.seats) {
+    assert.ok(seat.x > r.minX && seat.x < r.maxX && seat.z > r.minZ && seat.z < r.maxZ);
+    assert.ok(Math.abs(seat.z - t.cz) > t.d / 2, "seat not inside table");
+  }
+  // door in south wall, swing arc (radius = width) clears table/chairs
+  const d = MEETING_ROOM_PLAN.door;
+  assert.equal(d.width, 1.0);
+  assert.ok(d.hingeX - d.width >= t.cx + t.w / 2 - 0.6, "door arc east of table end zone");
+});
+
+test("door: opens on approach, holds, soft-closes after exit", () => {
+  const door = createDoorState({ openAngle: -1.75 });
+  assert.equal(door.state, "closed");
+  let r;
+  for (let i = 0; i < 30; i++) r = door.step(1 / 60, true); // agent approaches
+  assert.ok(r.angle < -1.2, `opening angle ${r.angle}`);
+  for (let i = 0; i < 60; i++) r = door.step(1 / 60, true);
+  assert.equal(r.state, "open");
+  assert.equal(r.angle, -1.75);
+  // agent leaves: hold, then closing with soft-close easing, then closed
+  const states = new Set();
+  for (let i = 0; i < 60 * 6; i++) { r = door.step(1 / 60, false); states.add(r.state); }
+  assert.ok(states.has("closing"));
+  assert.equal(r.state, "closed");
+  assert.equal(r.angle, 0);
+  // re-approach mid-close reopens (never slams on someone)
+  const door2 = createDoorState({ openAngle: 1.75 });
+  for (let i = 0; i < 90; i++) door2.step(1 / 60, true);
+  for (let i = 0; i < 90; i++) door2.step(1 / 60, false);
+  const mid = door2.angle;
+  for (let i = 0; i < 30; i++) door2.step(1 / 60, true);
+  assert.ok(door2.angle > mid, "reopens on approach");
 });

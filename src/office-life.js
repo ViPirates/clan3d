@@ -126,9 +126,9 @@ export function cctvFrame(kind, slot) {
     bounds: { minX: -22, maxX: -14, minZ: -12, maxZ: -4 } };
   if (kind === "research") return { pos: { x: -14.6, y: 2.6, z: 4.6 }, look: { x: -18.8, y: 0.8, z: 10.6 }, fov: 50, near: 0.1, far: 15,
     bounds: { minX: -22, maxX: -14, minZ: 4, maxZ: 12 } };
-  if (kind === "meeting") return { pos: { x: -14.5, y: 2.5, z: -1.9 }, look: { x: -17.6, y: 0.9, z: -3.6 }, fov: 52, near: 0.1, far: 9,
-    bounds: { minX: -19.2, maxX: -14, minZ: -4, maxZ: -1.4 } };
-  if (kind === "lobby") return { pos: { x: -14.6, y: 2.6, z: 3.4 }, look: { x: -19.8, y: 0.9, z: -0.6 }, fov: 50, near: 0.1, far: 14,
+  if (kind === "meeting") return { pos: { x: -14.55, y: 2.5, z: -0.15 }, look: { x: -17.8, y: 0.9, z: -3.4 }, fov: 52, near: 0.1, far: 9,
+    bounds: { minX: -18.9, maxX: -14.1, minZ: -3.91, maxZ: 0.31 } };
+  if (kind === "lobby") return { pos: { x: -14.6, y: 2.6, z: 3.4 }, look: { x: -18.5, y: 0.9, z: 1.8 }, fov: 50, near: 0.1, far: 14,
     bounds: { minX: -22, maxX: -14, minZ: -4, maxZ: 4 } };
   // hallway: inside the corridor, far clipped before the lobby exterior
   return { pos: { x: 21.3, y: 2.65, z: 0 }, look: { x: -4, y: 1.0, z: 0 }, fov: 48, near: 0.1, far: 34,
@@ -219,8 +219,8 @@ export const WINDOW_PLAN = [
   { room: "canteen", center: 2.7, width: 1.8, screenCenter: -0.9, screenWidth: 3.34 },
   { room: "canteen", center: -3.35, width: 1.2, screenCenter: -0.9, screenWidth: 3.34 },
   { room: "research", center: 0, width: 1.9, screenCenter: 0, screenWidth: 0 },
-  { room: "meeting", center: -2.4, width: 1.2, screenCenter: 0, screenWidth: 2.55 },
-  { room: "meeting", center: 2.4, width: 1.2, screenCenter: 0, screenWidth: 2.55 },
+  { room: "meeting", center: -1.85, width: 0.9, screenCenter: 0, screenWidth: 2.55 },
+  { room: "meeting", center: 1.85, width: 0.9, screenCenter: 0, screenWidth: 2.55 },
 ];
 
 export function windowOverlapsScreen(w) {
@@ -310,5 +310,79 @@ export function createActivityScheduler(rng = Math.random) {
     pickBreak: (agent, occupancy) => pick(agent, BREAK_WEIGHTS, occupancy),
     // Where an idle/done agent spends time — distributed, capped gaming.
     pickIdle: (agent, occupancy) => pick(agent, IDLE_WEIGHTS, occupancy),
+  };
+}
+
+// Meeting room plan (world metres) — single source of truth for the
+// enlarged, fully enclosed meeting room in the lobby's north-east.
+// Interior x[-18.9,-14.1] z[-3.91,0.31]; table 2.8x1.3 centred
+// (-16.5,-1.8); six chairs 3 per side. Door in the south glass wall,
+// centre x=-15.0, 1.0m wide, swings inward.
+export const MEETING_ROOM_PLAN = {
+  interior: { minX: -18.9, maxX: -14.1, minZ: -3.91, maxZ: 0.31 },
+  table: { cx: -16.5, cz: -1.8, w: 2.8, d: 1.3 },
+  chairDepth: 0.55,
+  seats: [
+    { id: "meeting-s1", x: -17.5, z: -0.85, yaw: Math.PI },
+    { id: "meeting-s2", x: -16.5, z: -0.85, yaw: Math.PI },
+    { id: "meeting-s3", x: -15.5, z: -0.85, yaw: Math.PI },
+    { id: "meeting-n1", x: -17.5, z: -2.75, yaw: 0 },
+    { id: "meeting-n2", x: -16.5, z: -2.75, yaw: 0 },
+    { id: "meeting-n3", x: -15.5, z: -2.75, yaw: 0 },
+  ],
+  door: { cx: -15.0, z: 0.4, width: 1.0, height: 2.42, hingeX: -14.5 },
+};
+
+// Clear walkway widths around the meeting table (chair-back to wall
+// on the long sides, table-end to wall on the short sides).
+export function meetingWalkways(plan = MEETING_ROOM_PLAN) {
+  const { interior: r, table: t, chairDepth } = plan;
+  const southChairBack = -0.85 + chairDepth / 2;
+  const northChairBack = -2.75 - chairDepth / 2;
+  return {
+    width: r.maxX - r.minX,
+    depth: r.maxZ - r.minZ,
+    south: r.maxZ - southChairBack,
+    north: northChairBack - r.minZ,
+    west: (t.cx - t.w / 2) - r.minX,
+    east: r.maxX - (t.cx + t.w / 2),
+  };
+}
+
+// Animated door state machine: closed -> opening -> open -> closing.
+// Opens when someone is near (approach), stays open while they are in
+// the doorway, then soft-closes (ease-out, slower than opening) after
+// a short hold. Pure logic; the engine renders `angle` on the pivot.
+export function createDoorState(opts = {}) {
+  const openAngle = opts.openAngle ?? -1.75; // radians, signed swing
+  const openSpeed = opts.openSpeed ?? 2.6;   // rad/s opening
+  const closeSpeed = opts.closeSpeed ?? 1.5; // rad/s soft close
+  const holdSeconds = opts.holdSeconds ?? 0.9;
+  let angle = 0, state = "closed", hold = 0;
+  return {
+    step(dt, near) {
+      if (near) hold = holdSeconds;
+      else hold = Math.max(0, hold - dt);
+      const wantOpen = near || hold > 0;
+      if (wantOpen && angle !== openAngle) {
+        const dir = Math.sign(openAngle - angle);
+        angle += dir * openSpeed * dt;
+        if ((dir > 0 && angle >= openAngle) || (dir < 0 && angle <= openAngle))
+          angle = openAngle;
+        state = angle === openAngle ? "open" : "opening";
+      } else if (!wantOpen && angle !== 0) {
+        const dir = Math.sign(0 - angle);
+        // soft-close easing: ease out as the panel nears the frame
+        const ease = 0.35 + 0.65 * Math.min(1, Math.abs(angle / openAngle));
+        angle += dir * closeSpeed * ease * dt;
+        if ((dir > 0 && angle >= 0) || (dir < 0 && angle <= 0)) angle = 0;
+        state = angle === 0 ? "closed" : "closing";
+      } else {
+        state = angle === 0 ? "closed" : "open";
+      }
+      return { state, angle };
+    },
+    get state() { return state; },
+    get angle() { return angle; },
   };
 }

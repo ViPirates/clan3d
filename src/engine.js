@@ -3,7 +3,7 @@
 // from the CFG object passed to startOffice() (see src/office-config.js).
 // No personal names, projects, private tasks or credit numbers are baked in.
 import { createSeatAllocator } from './seats.js';
-import { speechLines, tourReply, tourStops, cctvFrame, controllerVisible, reviewLines, createActivityScheduler, withCctvUnitsHidden, followCamPose, clampFollowPos } from './office-life.js';
+import { speechLines, tourReply, tourStops, cctvFrame, controllerVisible, reviewLines, createActivityScheduler, withCctvUnitsHidden, followCamPose, clampFollowPos, createDoorState } from './office-life.js';
 const THREE = window.THREE;
 export function startOffice(CFG) {
   'use strict';
@@ -264,8 +264,8 @@ export function startOffice(CFG) {
   box(scene, 36, 0.05, 2.7, mat(0x3d4a5c, 0.95), 4, 0.045, 0);
   box(scene, 36, 0.03, 0.12, mat(0xf5b93f, 0.9), 4, 0.085, -1.32);
   box(scene, 36, 0.03, 0.12, mat(0xf5b93f, 0.9), 4, 0.085, 1.32);
-  var lobbyRug = cyl(scene, 2.5, 2.5, 0.05, mat(0x44546a, 0.95), -18, 0.045, 0, 40);
-  cyl(scene, 2.15, 2.15, 0.05, mat(0x55677f, 0.95), -18, 0.095, 0, 40);
+  var lobbyRug = cyl(scene, 1.7, 1.7, 0.05, mat(0x44546a, 0.95), -16.2, 0.045, 2.6, 40);
+  cyl(scene, 1.42, 1.42, 0.05, mat(0x55677f, 0.95), -16.2, 0.095, 2.6, 40);
 
   /* ================= Walls ================= */
   var H = 3.4, T = 0.18;
@@ -296,12 +296,16 @@ export function startOffice(CFG) {
   [-5, 4, 13].forEach(function (x) { wall(x, -7, T, 10); wall(x, 7, T, 10); });
   /* lobby partition (opening z -2..2) */
   wall(-14, -7, T, 10); wall(-14, 7, T, 10);
-  /* canteen / research partitions with door gaps at x -18 */
-  [-4, 4].forEach(function (z) {
-    wall(-20.425, z, 3.15, T, WALL, 'partition');
-    wall(-15.575, z, 3.15, T, WALL, 'partition');
-    lintel(-18, z, 1.7, T);
-  });
+  /* canteen partition z=-4: door gap moved WEST (centre x=-20.45) so
+     the canteen route runs down the west lobby strip and never cuts
+     through the enlarged meeting room. Research partition z=4 keeps
+     its door gap at x=-18. */
+  wall(-21.65, -4, 0.7, T, WALL, 'partition');
+  wall(-16.8, -4, 5.6, T, WALL, 'partition');
+  lintel(-20.45, -4, 1.7, T);
+  wall(-20.425, 4, 3.15, T, WALL, 'partition');
+  wall(-15.575, 4, 3.15, T, WALL, 'partition');
+  lintel(-18, 4, 1.7, T);
   box(scene, T, H - 2.7, 4, mat(WALL, 0.92), -14, 2.7 + (H - 2.7) / 2, 0);
   box(scene, 0.26, 0.1, 4.1, mat(OAK_DARK, 0.6), -14, 2.68, 0);
 
@@ -408,6 +412,55 @@ export function startOffice(CFG) {
       box(g, w, 0.08, 0.02, mat(0xe8e2d4, 0.85), 0, h / 2 - 0.1 - i * 0.13, 0.07);
     box(g, w + 0.3, 0.07, 0.24, mat(WHITE, 0.6), 0, -h / 2 - 0.1, 0.07);
     return g;
+  }
+
+  /* ================= Animated doors =================
+     Shared door system: framed panel on a hinge pivot + handle,
+     state machine (closed/opening/open/closing, soft-close easing)
+     from office-life.js. A door opens as an agent or the walk player
+     approaches, stays open while someone is in the doorway, then
+     closes after entry/exit. Panel extends -x from the hinge when
+     closed; openAngle sign chooses the swing direction. */
+  var animatedDoors = [];
+  function animatedDoor(name, hingeX, hingeZ, width, openAngle, color) {
+    var pivot = new THREE.Group();
+    pivot.position.set(hingeX, 0, hingeZ);
+    pivot.userData.dynamic = true; /* never merged / top-scaled as wall */
+    scene.add(pivot);
+    var panel = rbox(pivot, width, 2.42, 0.06, 0.02, mat(color || OAK, 0.55), -width / 2, 1.21, 0);
+    panel.userData.topKeep = true;
+    /* inset panel + narrow glass strip + handle, both faces */
+    [-1, 1].forEach(function (sideSign) {
+      box(pivot, width - 0.24, 1.9, 0.02, mat(OAK_DARK, 0.6), -width / 2, 1.18, sideSign * 0.04).userData.topKeep = true;
+      box(pivot, 0.16, 1.5, 0.02, new THREE.MeshLambertMaterial({ color: 0xbfe0f2, transparent: true, opacity: 0.55 }),
+        -width + 0.22, 1.45, sideSign * 0.045).userData.topKeep = true;
+      var handle = cyl(pivot, 0.022, 0.022, 0.34, mat(STEEL, 0.35, 0.7), -width + 0.13, 1.05, sideSign * 0.09);
+      handle.userData.topKeep = true;
+    });
+    /* frame posts + header around the opening */
+    box(scene, 0.1, 2.5, 0.14, mat(TRIM, 0.45, 0.4), hingeX + 0.03, 1.25, hingeZ).userData.topKeep = true;
+    box(scene, 0.1, 2.5, 0.14, mat(TRIM, 0.45, 0.4), hingeX - width - 0.03, 1.25, hingeZ).userData.topKeep = true;
+    box(scene, width + 0.16, 0.12, 0.14, mat(TRIM, 0.45, 0.4), hingeX - width / 2, 2.48, hingeZ).userData.topKeep = true;
+    var door = { name: name, pivot: pivot, cx: hingeX - width / 2, z: hingeZ,
+      machine: createDoorState({ openAngle: openAngle }) };
+    animatedDoors.push(door);
+    return door;
+  }
+  function updateDoors(dt) {
+    if (!animatedDoors.length) return;
+    var points = [];
+    animatedAgents.forEach(function (an) { points.push(agentWorldPos(an)); });
+    if (viewMode === 'walk') points.push({ x: player.x, z: player.z });
+    animatedDoors.forEach(function (door) {
+      var near = points.some(function (pt) {
+        /* 1.15m: approach lane/doorway trigger it, but the nearest
+           meeting chair (1.35m from door centre) must not hold it open */
+        return Math.hypot(pt.x - door.cx, pt.z - door.z) < 1.15;
+      });
+      var res = door.machine.step(dt, near);
+      door.pivot.rotation.y = res.angle;
+      door.state = res.state;
+    });
   }
 
   /* ================= Shared furniture builders ================= */
@@ -1647,49 +1700,87 @@ export function startOffice(CFG) {
       ctx.fillText(DATA_LABEL, w / 2, 432);
       ctx.textAlign = 'left';
     });
-    box(g, 0.09, 2.1, 4.5, mat(TRIM, 0.5, 0.3), -21.86, 2.0, 0);
-    plane(g, 4.23, 2.0, texMat(signTex, true), -21.8, 2.0, 0, Math.PI / 2);
+    box(g, 0.09, 1.45, 2.95, mat(TRIM, 0.5, 0.3), -21.86, 2.05, 2.6);
+    plane(g, 2.8, 1.32, texMat(signTex, true), -21.8, 2.05, 2.6, Math.PI / 2);
     /* reception desk (north side, facing south-east) */
-    var rd = new THREE.Group(); rd.position.set(-20.3, 0, 0); rd.rotation.y = Math.PI / 2; g.add(rd);
-    rbox(rd, 4.4, 1.08, 0.95, 0.06, mat(0x2b3242, 0.7), 0, 0.54, 0);
-    rbox(rd, 4.6, 0.08, 1.1, 0.03, mat(OAK, 0.5), 0, 1.12, 0);
-    box(rd, 4.0, 0.5, 0.05, mat(0xf5b93f, 0.6), 0, 0.62, 0.5);
-    monitor(rd, -1.1, 1.16, 0.08, Math.PI, '#f5b93f', 'Reception');
-    monitor(rd, 1.1, 1.16, 0.08, Math.PI, '#f5b93f', 'Reception');
-    keyboard(rd, -1.1, 1.16, -0.3, 0);
-    keyboard(rd, 1.1, 1.16, -0.3, 0);
-    rbox(rd, 0.11, 0.045, 0.17, 0.02, mat(0x23272e, 0.55), -0.5, 1.19, -0.3);
-    rbox(rd, 0.11, 0.045, 0.17, 0.02, mat(0x23272e, 0.55), 1.7, 1.19, -0.3);
+    var rd = new THREE.Group(); rd.position.set(-20.3, 0, 2.6); rd.rotation.y = Math.PI / 2; g.add(rd);
+    rbox(rd, 2.6, 1.08, 0.95, 0.06, mat(0x2b3242, 0.7), 0, 0.54, 0);
+    rbox(rd, 2.8, 0.08, 1.1, 0.03, mat(OAK, 0.5), 0, 1.12, 0);
+    box(rd, 2.2, 0.5, 0.05, mat(0xf5b93f, 0.6), 0, 0.62, 0.5);
+    monitor(rd, -0.65, 1.16, 0.08, Math.PI, '#f5b93f', 'Reception');
+    monitor(rd, 0.65, 1.16, 0.08, Math.PI, '#f5b93f', 'Reception');
+    keyboard(rd, -0.65, 1.16, -0.3, 0);
+    keyboard(rd, 0.65, 1.16, -0.3, 0);
+    rbox(rd, 0.11, 0.045, 0.17, 0.02, mat(0x23272e, 0.55), -0.05, 1.19, -0.3);
+    rbox(rd, 0.11, 0.045, 0.17, 0.02, mat(0x23272e, 0.55), 1.15, 1.19, -0.3);
     plant(rd, 0, 0.28, 0.36, 1.16);
-    addCollider(-20.3, 0, 1.25, 4.7);
-    officeChair(g, -21.35, -1.1, Math.PI / 2, 0x374151); addCollider(-21.35, -1.1, 0.7, 0.7);
-    officeChair(g, -21.35, 1.1, Math.PI / 2, 0x374151); addCollider(-21.35, 1.1, 0.7, 0.7);
+    addCollider(-20.3, 2.6, 1.25, 2.9);
+    officeChair(g, -21.35, 1.95, Math.PI / 2, 0x374151); addCollider(-21.35, 1.95, 0.7, 0.7);
+    officeChair(g, -21.35, 3.25, Math.PI / 2, 0x374151); addCollider(-21.35, 3.25, 0.7, 0.7);
     /* waiting sofas in the centre lobby */
     sofa(g, -16.2, 3.35, Math.PI, 0x44546a, 3.0); addCollider(-16.2, 3.35, 3.2, 1.1);
-    /* ===== Meeting Room (glass-walled, north lobby) ===== */
+    /* ===== Meeting Room (enlarged, fully enclosed, animated door) =====
+       Interior x[-18.9,-14.1] (4.8m) z[-3.91,0.31] (4.22m) — was a
+       5.0 x 2.45m open glass strip with chairs 0.35m from the walls.
+       North = canteen partition, east = lobby partition, new west
+       wall, new south glass partition with blinds + animated door
+       (centre x=-15.0, swings inward). Table 2.8x1.3, six chairs,
+       >=0.88m walkway on every side. Plan: MEETING_ROOM_PLAN. */
     (function meeting() {
       var glassM = new THREE.MeshLambertMaterial({ color: 0xbfe0f2, transparent: true, opacity: 0.32, side: THREE.DoubleSide });
-      var gp1 = plane(g, 3.8, 2.6, glassM, -17.1, 1.45, -1.55); gp1.userData.topKeep = true;
-      var gp2 = plane(g, 0.7, 2.6, glassM, -14.35, 1.45, -1.55); gp2.userData.topKeep = true;
-      [-19, -15.2, -14.7, -14].forEach(function (px) {
-        box(g, 0.09, 2.75, 0.09, mat(TRIM, 0.5, 0.4), px, 1.38, -1.55).userData.topKeep = true;
+      /* west wall (solid, full height) */
+      wall(-19.0, -1.8, T, 4.4, WALL, 'partition');
+      /* accent panel inside west wall + whiteboard */
+      box(g, 0.06, 3.4, 4.3, mat(0x51606f, 0.92), -18.88, 1.7, -1.8).userData.wallKind = 'back';
+      var wbTex = canvasTex(760, 520, function (ctx, w, h) {
+        ctx.fillStyle = '#fbfaf7'; ctx.fillRect(0, 0, w, h);
+        ctx.fillStyle = '#51606f'; ctx.fillRect(0, 0, w, 14);
+        ctx.fillStyle = '#1f2937'; ctx.font = '800 46px Arial'; ctx.fillText('REVIEW BOARD', 36, 80);
+        ctx.strokeStyle = '#51606f'; ctx.lineWidth = 6;
+        ctx.beginPath(); ctx.moveTo(60, 420); ctx.lineTo(230, 300); ctx.lineTo(390, 350); ctx.lineTo(580, 190); ctx.stroke();
+        ctx.fillStyle = '#374151'; ctx.font = '600 34px Arial';
+        ctx.fillText('Decisions \u2192 owners \u2192 dates', 36, 480);
+        ['#facc15', '#ec4899', '#22c55e'].forEach(function (col, i) {
+          ctx.fillStyle = col; ctx.fillRect(520 + i * 68, 90, 56, 56);
+        });
       });
-      box(g, 5.1, 0.1, 0.1, mat(TRIM, 0.5, 0.4), -16.5, 2.8, -1.55).userData.topKeep = true;
-      for (var bi2 = 0; bi2 < 4; bi2++)
-        box(g, 4.4, 0.09, 0.03, mat(0xe8e2d4, 0.85), -16.7, 2.55 - bi2 * 0.17, -1.5).userData.topKeep = true;
-      /* table + chairs opposite each other */
-      rbox(g, 2.6, 0.08, 1.15, 0.03, mat(OAK, 0.5), -16.5, 0.75, -2.75);
-      [-17.6, -15.4].forEach(function (lx) { box(g, 0.09, 0.72, 0.95, mat(CHARCOAL, 0.5, 0.4), lx, 0.37, -2.75); });
-      addCollider(-16.5, -2.75, 2.7, 1.3);
-      [-17.3, -16.5, -15.7].forEach(function (lx) {
-        officeChair(g, lx, -1.95, Math.PI, 0x374151);
-        officeChair(g, lx, -3.55, 0, 0x374151);
+      box(g, 0.07, 1.5, 2.2, mat(STEEL, 0.4, 0.6), -18.82, 1.85, -1.8).userData.topKeep = true;
+      plane(g, 2.05, 1.36, texMat(wbTex, false), -18.78, 1.85, -1.8, Math.PI / 2).userData.topKeep = true;
+      /* south glass partition z=0.4: segments either side of the door
+         opening x[-15.5,-14.5], framed posts, header, blinds */
+      [[-19.0, -15.5], [-14.5, -14.09]].forEach(function (seg) {
+        var wdt = seg[1] - seg[0], cx = (seg[0] + seg[1]) / 2;
+        var gp = plane(g, wdt, 2.42, glassM, cx, 1.21, 0.4); gp.userData.topKeep = true;
+        box(g, wdt, 0.98, 0.1, mat(WALL, 0.92), cx, 2.91, 0.4).userData.topHide = true;
+        addCollider(cx, 0.4, wdt, 0.16);
+        for (var bi = 0; bi < 4; bi++)
+          box(g, wdt - 0.15, 0.09, 0.03, mat(0xe8e2d4, 0.85), cx, 2.28 - bi * 0.17, 0.34).userData.topKeep = true;
       });
-      laptop(g, -16.5, 0.8, -2.52, 0, '#51606f', 'Meeting', true);
-      laptop(g, -16.5, 0.8, -2.98, Math.PI, '#51606f', 'Meeting', true);
-      cyl(g, 0.05, 0.044, 0.11, mat(0xf5b93f, 0.5), -15.7, 0.85, -2.5);
-      cyl(g, 0.05, 0.044, 0.11, mat(0x2a7f8f, 0.5), -17.3, 0.85, -3.0);
-      /* wall screen with meeting topic + whiteboard */
+      [-19.0, -17.25, -15.5, -14.5, -14.12].forEach(function (px) {
+        box(g, 0.09, 2.5, 0.12, mat(TRIM, 0.5, 0.4), px, 1.25, 0.4).userData.topKeep = true;
+      });
+      box(g, 4.98, 0.1, 0.12, mat(TRIM, 0.5, 0.4), -16.5, 2.47, 0.4).userData.topKeep = true;
+      /* header above the door opening */
+      box(g, 1.0, 0.98, 0.1, mat(WALL, 0.92), -15.0, 2.91, 0.4).userData.topHide = true;
+      /* animated door: hinge east jamb, swings inward (north) */
+      animatedDoor('meeting', -14.5, 0.4, 1.0, -1.75, OAK);
+      /* name board outside, beside the door */
+      plane(scene, 1.9, 0.48, signPlane('Meeting Room', 'Reviews \u00b7 Decisions', '#51606f', 1.9, 0.48),
+        -16.9, 2.0, 0.47, 0);
+      /* rug + table + six chairs at exact seat anchors */
+      rbox(g, 3.9, 0.03, 2.9, 0.01, mat(0x5b6b7d, 0.98), -16.5, 0.06, -1.8);
+      rbox(g, 2.8, 0.08, 1.3, 0.03, mat(OAK, 0.5), -16.5, 0.75, -1.8);
+      [-17.7, -15.3].forEach(function (lx) { box(g, 0.09, 0.72, 1.1, mat(CHARCOAL, 0.5, 0.4), lx, 0.37, -1.8); });
+      addCollider(-16.5, -1.8, 2.9, 1.4);
+      [-17.5, -16.5, -15.5].forEach(function (lx) {
+        officeChair(g, lx, -0.85, Math.PI, 0x374151); addCollider(lx, -0.85, 0.65, 0.65);
+        officeChair(g, lx, -2.75, 0, 0x374151); addCollider(lx, -2.75, 0.65, 0.65);
+      });
+      laptop(g, -16.5, 0.8, -1.5, 0, '#51606f', 'Meeting', true);
+      laptop(g, -16.5, 0.8, -2.1, Math.PI, '#51606f', 'Meeting', true);
+      cyl(g, 0.05, 0.044, 0.11, mat(0xf5b93f, 0.5), -15.7, 0.85, -1.45);
+      cyl(g, 0.05, 0.044, 0.11, mat(0x2a7f8f, 0.5), -17.3, 0.85, -2.15);
+      /* wall screen flat/straight on north wall + flanking windows */
       var meetTex = canvasTex(900, 500, function (ctx, w, h) {
         ctx.fillStyle = '#10151d'; ctx.fillRect(0, 0, w, h);
         ctx.fillStyle = '#51606f'; ctx.fillRect(0, 0, w, 84);
@@ -1701,10 +1792,31 @@ export function startOffice(CFG) {
         wrapText(ctx, (CFG.meetingLines && CFG.meetingLines[1]) || '', 36, 360, w - 72, 46, 2);
       });
       wallScreen(g, 2.55, 1.42, texMat(meetTex, true), -16.5, 2.08, -3.8, 0, true);
-      interiorWindow(g, -18.9, 1.95, -3.86, 0, 1.2, 1.6);
-      interiorWindow(g, -14.1, 1.95, -3.86, 0, 1.2, 1.6);
-      roomTopSign(g, 'Meeting Room', 'Reviews \u00b7 Decisions', '#51606f', -16.5, 3.15, -2.1, null, 4.6);
-      cameraUnit(g, -14.4, 2.55, -3.7, Math.atan2(-2.1, 1.6), 'CAM \u00b7 Meeting');
+      interiorWindow(g, -18.35, 1.95, -3.86, 0, 0.9, 1.6);
+      interiorWindow(g, -14.65, 1.95, -3.86, 0, 0.9, 1.6);
+      /* credenza on west wall south end (clear of door swing + lanes),
+         plant NW corner, pendants over the table */
+      rbox(g, 0.42, 0.62, 1.5, 0.03, mat(0x2b3442, 0.6), -18.62, 0.33, -0.15);
+      box(g, 0.46, 0.04, 1.54, mat(OAK, 0.55), -18.62, 0.66, -0.15);
+      addCollider(-18.62, -0.15, 0.55, 1.6);
+      plant(g, -18.5, -3.5, 1.0); addCollider(-18.5, -3.5, 0.55, 0.55);
+      pendant(g, -17.3, -1.8, 0x51606f); pendant(g, -15.7, -1.8, 0x51606f);
+      roomTopSign(g, 'Meeting Room', 'Reviews \u00b7 Decisions', '#51606f', -16.5, 3.15, -1.8, null, 4.6);
+      cameraUnit(g, -14.45, 2.55, -0.05, Math.atan2(-2.05, -1.75), 'CAM \u00b7 Meeting');
+    })();
+    /* canteen + research doors share the animated-door system:
+       1.0m panel centred in each 1.7m gap, glass sidelights filling
+       the rest, swinging into their room */
+    (function sideDoors() {
+      var glassM2 = new THREE.MeshLambertMaterial({ color: 0xbfe0f2, transparent: true, opacity: 0.32, side: THREE.DoubleSide });
+      [[-21.3, -20.95, -4], [-19.95, -19.6, -4],
+       [-18.85, -18.5, 4], [-17.5, -17.15, 4]].forEach(function (seg) {
+        var wdt = seg[1] - seg[0], cx = (seg[0] + seg[1]) / 2;
+        var gp = plane(g, wdt, 2.42, glassM2, cx, 1.21, seg[2]); gp.userData.topKeep = true;
+        addCollider(cx, seg[2], wdt, 0.16);
+      });
+      animatedDoor('canteen', -19.95, -4, 1.0, -1.75, OAK);
+      animatedDoor('research', -17.5, 4, 1.0, 1.75, OAK);
     })();
     rbox(g, 1.4, 0.07, 0.75, 0.02, mat(OAK, 0.55), -16.2, 0.44, 2.15);
     box(g, 1.15, 0.4, 0.5, mat(CHARCOAL, 0.6), -16.2, 0.2, 2.15); addCollider(-16.2, 2.15, 1.5, 0.85);
@@ -1827,7 +1939,7 @@ export function startOffice(CFG) {
     plant(g, -3.5, 3.4, 1.0); addCollider(-21.5, -4.6, 0.6, 0.6);
     cameraUnit(g, 3.5, 2.55, 3.5, Math.atan2(-3.5, -7), 'CAM \u00b7 Canteen');
     roomTopSign(g, 'Canteen', 'Vending machine', '#e0a458', -2.7, 2.55, 3.1, null, 5.6);
-    plane(scene, 2.2, 0.56, signPlane('Canteen', 'Tea \u00b7 Snacks', '#c2703d', 2.2, 0.56), -18, 2.62, -3.86, 0);
+    plane(scene, 2.2, 0.56, signPlane('Canteen', 'Tea \u00b7 Snacks', '#c2703d', 2.2, 0.56), -20.45, 2.62, -3.86, 0);
   })();
 
   /* ================= Research room ================= */
@@ -2443,7 +2555,7 @@ export function startOffice(CFG) {
   })();
 
   /* ================= Player / controls ================= */
-  var player = { x: -15.6, z: 0, yaw: -Math.PI / 2, pitch: -0.04, targetYaw: null };
+  var player = { x: -16.2, z: 1.55, yaw: -Math.PI / 2, pitch: -0.04, targetYaw: null };
   var keys = {};
   var joyVec = { x: 0, y: 0, active: false };
   var autoWalk = false;
@@ -2763,8 +2875,8 @@ export function startOffice(CFG) {
       else teleport(-18, 1.4, Math.PI, 'Research Room');
     });
     placeRow('Meeting Room', 'Reviews \u00b7 Decisions', '#51606f', function () {
-      if (viewMode === 'top') { closeRooms(); focusTop(-16.5, -2.75, 'Meeting Room'); }
-      else teleport(-16.5, -0.6, 0, 'Meeting Room');
+      if (viewMode === 'top') { closeRooms(); focusTop(-16.5, -1.8, 'Meeting Room'); }
+      else teleport(-15.0, 1.6, 0, 'Meeting Room');
     });
     placeRow('Lobby', 'Reception', '#f5b93f', function () {
       if (viewMode === 'top') { closeRooms(); focusTop(-18, 0, 'Lobby'); }
@@ -3327,6 +3439,7 @@ export function startOffice(CFG) {
       an.label.scale.set(1.85 + b * 3.9, 0.435 + b * 0.915, 1);
     });
     topScaleObjects.forEach(function (o) { o.scale.setScalar(1 + b * 0.45); });
+    animatedDoors.forEach(function (d) { d.pivot.scale.y = 1 - b + b * 0.56; });
     if (permissionRing) permissionRing.material.opacity = 0.35 + b * 0.55;
     scene.background.copy(bgWalk).lerp(bgTop, b);
     if (b > 0) updateLabelScale();
@@ -3570,10 +3683,18 @@ export function startOffice(CFG) {
     if (!an) return [{ x: a.cx, z: 0 }];
     var pos = agentWorldPos(an), home = homeWorld(a);
     if (Math.hypot(pos.x - home.x, pos.z - home.z) < 0.4) return deskExitPath(a).slice(1);
-    if (an.activity === 'canteen') return [{ x: -18, z: -4.6 }, { x: -18, z: -1.4 }, { x: -18, z: 0 }];
-    if (an.activity === 'research') return [{ x: -15.6, z: 5.8 }, { x: -18, z: 5.2 }, { x: -18, z: 2.7 }, { x: -18, z: 0 }];
-    if (an.activity === 'meeting') return [{ x: -14.95, z: -1.1 }, { x: -18, z: 0 }];
-    if (pos.x < -14) return [{ x: -16.2, z: 1.8 }, { x: -14, z: 0 }];
+    if (an.activity === 'canteen') return [{ x: -20.45, z: -4.7 }, { x: -20.45, z: 1.15 },
+      { x: -16.2, z: 1.55 }, { x: -14, z: 0 }];
+    if (an.activity === 'research') return [{ x: -15.6, z: 5.8 }, { x: -18, z: 5.2 },
+      { x: -18, z: 2.7 }, { x: -16.2, z: 1.55 }, { x: -14, z: 0 }];
+    if (an.activity === 'meeting') {
+      /* out through the animated door: behind-chair lane, east
+         corridor for north seats, doorway centre, lobby lane */
+      if (pos.z < -1.8) return [{ x: pos.x, z: -3.45 }, { x: -14.6, z: -3.45 },
+        { x: -14.6, z: -0.55 }, { x: -15.0, z: -0.55 }, { x: -15.0, z: 1.15 }, { x: -14, z: 0 }];
+      return [{ x: pos.x, z: -0.13 }, { x: -15.0, z: -0.13 }, { x: -15.0, z: 1.15 }, { x: -14, z: 0 }];
+    }
+    if (pos.x < -14) return [{ x: -16.2, z: 1.55 }, { x: -14, z: 0 }];
     var cxs = [-9.5, -0.5, 8.5, 17.5];
     var doorX = cxs.reduce(function (best, cx) {
       return Math.abs(cx - pos.x) < Math.abs(best - pos.x) ? cx : best;
@@ -3589,16 +3710,26 @@ export function startOffice(CFG) {
     }
     if (zone === 'canteen') {
       var behind = { x: seat.x - Math.sin(seat.yaw) * 1.05, z: seat.z - Math.cos(seat.yaw) * 1.05 };
-      return [{ x: -18, z: 0 }, { x: -18, z: -1.4 }, { x: -18, z: -4.6 }, behind, end];
+      return [{ x: -14, z: 0 }, { x: -16.2, z: 1.55 }, { x: -20.45, z: 1.15 },
+              { x: -20.45, z: -4.7 }, { x: -20.45, z: -6.2 }, behind, end];
     }
     if (zone === 'research')
-      return [{ x: -18, z: 0 }, { x: -18, z: 2.7 }, { x: -18, z: 5.2 },
+      return [{ x: -14, z: 0 }, { x: -16.2, z: 1.55 }, { x: -18, z: 2.7 }, { x: -18, z: 5.2 },
               { x: -15.6, z: 5.8 }, { x: -15.6, z: seat.z }, end];
-    if (zone === 'meeting')
-      return seat.z < -3
-        ? [{ x: -18, z: 0 }, { x: -14.95, z: -1.1 }, { x: -14.95, z: -3.55 }, end]
-        : [{ x: -18, z: 0 }, { x: -14.95, z: -1.1 }, end];
-    return [{ x: -14, z: 0 }, { x: -16.2, z: 1.8 }, { x: seat.x, z: 2.2 }, end]; /* lobby */
+    if (zone === 'meeting') {
+      /* through the animated door (approach lane -> doorway centre ->
+         inside), then behind-chair lane; north seats via the east
+         corridor and north lane, never across the table */
+      var doorIn = [{ x: -14, z: 0 }, { x: -14.6, z: 1.15 }, { x: -15.0, z: 1.15 },
+                    { x: -15.0, z: 0.4 }, { x: -15.0, z: -0.55 }];
+      if (seat.z < -1.8) return doorIn.concat([{ x: -14.6, z: -0.55 },
+        { x: -14.6, z: -3.45 }, { x: seat.x, z: -3.45 }, end]);
+      return doorIn.concat([{ x: -15.0, z: -0.13 }, { x: seat.x, z: -0.13 }, end]);
+    }
+    /* lobby sofa: around the coffee table, never through it */
+    var aroundX = seat.x < -16.2 ? -17.6 : -14.8;
+    return [{ x: -14, z: 0 }, { x: -16.2, z: 1.55 }, { x: aroundX, z: 1.55 },
+            { x: aroundX, z: 2.6 }, end];
   }
   var ZONE_LABEL = { gaming: 'Rest room', canteen: 'Canteen', research: 'Research room',
                      meeting: 'Meeting room', lobby: 'Lobby sofa' };
@@ -4465,6 +4596,7 @@ export function startOffice(CFG) {
     var animDt = Math.min(rawDt, 0.3);
     var t = clock.elapsedTime;
     try {
+      updateDoors(animDt);
       updatePermissionWalk(animDt);
       updateActivities(animDt);
       updateDirectorTour(animDt, t);
@@ -4814,7 +4946,26 @@ export function startOffice(CFG) {
         visibleAfterFeed: cctvUnits.filter(function (u) { return u.visible; }).length,
         totalUnits: cctvUnits.length };
     },
+    doorsState: function () {
+      return animatedDoors.map(function (d) {
+        return { name: d.name, state: d.state || d.machine.state,
+          angle: d.machine.angle, cx: d.cx, z: d.z };
+      });
+    },
     setView: setView,
+    teleportPlayer: function (x, z) { player.x = x; player.z = z; },
+    agentPositions: function () {
+      return animatedAgents.map(function (an) {
+        var wp = agentWorldPos(an);
+        return { id: an.agent.id, activity: an.activity, mode: an.mode, x: wp.x, z: wp.z };
+      });
+    },
+    sendAgentTo: function (id, activity) {
+      var a = findAgent(id); if (!a) return false;
+      if (activity === 'desk') returnToDesk(a, 'Back to desk');
+      else goActivity(a, activity, 'Probe \u2014 ' + activity);
+      return true;
+    },
     startTour: function () { startDirectorTour(false); },
     tourState: function () {
       var owner = ownerAnim();

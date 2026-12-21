@@ -123,7 +123,9 @@ the right room with the right behaviour. A WebSocket endpoint works as well as S
 - Owner cabin with CCTV camera grid big screen (packed-room feeds: camera inside the room,
   opaque walls, clipped far plane — never see-through to the road; tap a feed full-screen),
   credits board (only when real data provides credits) and live updates feed
-- Research room, glass meeting room, canteen with vending machine, rest room with a live
+- Research room, enclosed glass meeting room with an animated open/close door (agents
+  open it on approach, it soft-closes after entry; canteen/research doors too),
+  canteen with vending machine, rest room with a live
   gaming setup (animated racing game, sofa facing the TV, console + controllers)
 - Small-city exterior: crossroads with traffic lights, moving cars that stop at red, parked
   cars, neighbouring buildings, trees and footpaths

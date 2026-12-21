@@ -317,24 +317,31 @@ test("layout: canteen door on right of wall, sofas shifted clear", () => {
   assert.ok(Math.min(...lobby.map((x) => x.x)) > LAYOUT.researchDoor.gap[1]);
 });
 
-test("layout: staff parking flanks meeting room — row1 right restored, row2 foyer-left", () => {
+test("layout: staff parking simple LEFT/RIGHT of meeting room, mirrored", () => {
   const agent = PARKING_BAYS.filter((b) => !b.reserved);
   assert.equal(agent.length, 6); // total staff bays preserved
-  const row1 = agent.filter((b) => b.row === 1);
-  const row2 = agent.filter((b) => b.row === 2);
-  assert.equal(row1.length, 3);
-  assert.equal(row2.length, 3);
-  // Row 1: RIGHT/east of the meeting wing (wing maxX 27.4)
-  for (const b of row1) { assert.equal(b.side, "meeting-right"); assert.ok(b.minX > 27.4, b.name); }
-  // Row 2: LEFT on the meeting-foyer side (north-east quadrant beside
-  // the foyer/meeting wing, west of row 1, clear of the wing z[-2.2,2.2])
-  for (const b of row2) {
-    assert.equal(b.side, "foyer-left");
-    assert.ok(b.maxX <= 30 && b.maxZ <= -2.2, b.name);
-    assert.ok(b.minX >= 22, b.name); // east of main block, beside foyer
+  const left = agent.filter((b) => b.row === 1);
+  const right = agent.filter((b) => b.row === 2);
+  assert.equal(left.length, 3);
+  assert.equal(right.length, 3);
+  // LEFT row: north long side of meeting wing (wing z[-2.2,2.2])
+  for (const b of left) {
+    assert.equal(b.side, "meeting-left");
+    assert.ok(b.maxZ <= -2.2, b.name);
+    assert.ok(b.minX >= 22 && b.maxX <= 30, b.name); // beside wing, not east end
   }
-  // No staff row left at the west entrance any more
-  assert.equal(agent.filter((b) => b.maxX < 0).length, 0);
+  // RIGHT row: south long side, exact mirror of left (z -> -z)
+  for (const b of right) {
+    assert.equal(b.side, "meeting-right");
+    assert.ok(b.minZ >= 2.2, b.name);
+    assert.ok(b.minX >= 22 && b.maxX <= 30, b.name);
+  }
+  const mirror = left.map((b) => [-b.maxZ, -b.minZ]).sort((a, b) => a[0] - b[0]);
+  const rightZ = right.map((b) => [b.minZ, b.maxZ]).sort((a, b) => a[0] - b[0]);
+  assert.deepEqual(rightZ, mirror);
+  // Nothing in front of foyer (x<22,z near 0), nothing east of wing end
+  assert.equal(agent.filter((b) => b.maxX < 22).length, 0);
+  assert.equal(agent.filter((b) => b.minX > 29.7).length, 0);
   const owner = PARKING_BAYS.find((b) => b.reserved);
   assert.equal(owner.side, "west"); // nearest the entrance
   for (const b of PARKING_BAYS) {

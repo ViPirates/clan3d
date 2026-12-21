@@ -2195,10 +2195,9 @@ export function startOffice(CFG) {
     bays: [], heights: { ground:-0.30, plot:-0.22, road:-0.16, parking:-0.14,
       footpath:-0.10, marking:-0.11, floor:0.02, rug:0.07 }
   };
-  /* staff parking flanks meeting wing: row 1 RIGHT/east of meeting
-     room (restored), row 2 LEFT on meeting-foyer side (NE quadrant) */
-  [-3.2, 0, 3.2].forEach(function (cz) { CITY.bays.push({ x1:30, x2:39, z1:cz - 1.6, z2:cz + 1.6 }); });
-  [-10.2, -7.05, -3.9].forEach(function (cz) { CITY.bays.push({ x1:23, x2:29.7, z1:cz - 1.5, z2:cz + 1.5 }); });
+  /* staff parking: simple LEFT/RIGHT rows flanking the meeting
+     room wing — left/north row + right/south row, mirrored */
+  [-10.2, -7.05, -3.9, 3.9, 7.05, 10.2].forEach(function (cz) { CITY.bays.push({ x1:23, x2:29.7, z1:cz - 1.5, z2:cz + 1.5 }); });
   CITY.bays.push({ x1:-29, x2:-24.5, z1:5.4, z2:9.0 }); /* owner bay */
   function rectsOverlap(a, b) { return a.x1 < b.x2 && b.x1 < a.x2 && a.z1 < b.z2 && b.z1 < a.z2; }
   window.__cityPlanCheck = function () {
@@ -2247,8 +2246,8 @@ export function startOffice(CFG) {
     box(scene, 0.12, 1.15, 2.9, mat(TRIM, 0.5), -24.6, 1.75, 3.6);
     plane(scene, 2.75, 1.05, texMat(hqTex, true), -24.68, 1.75, 3.6, -Math.PI / 2);
     plane(scene, 3.4, 1.3, texMat(hqTex, true), -22.16, 2.9, 0, -Math.PI / 2);
-    /* staff parking: row 1 right/east of meeting room + row 2 left
-       on the meeting-foyer side (NE quadrant) + street edge south */
+    /* staff parking: LEFT row north of meeting room + RIGHT row
+       south of meeting room, mirrored + street edge south */
     var parkTex = canvasTex(512, 1024, function (ctx, w, h) {
       ctx.fillStyle = '#3c434c'; ctx.fillRect(0, 0, w, h);
       ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 7;
@@ -2258,8 +2257,8 @@ export function startOffice(CFG) {
       ctx.beginPath(); ctx.moveTo(30, 30); ctx.lineTo(30, h - 30); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(w - 30, 30); ctx.lineTo(w - 30, h - 30); ctx.stroke();
     });
-    box(scene, 9, 0.06, 9.6, new THREE.MeshLambertMaterial({ map: parkTex }), 34.5, -0.17, 0); /* row 1: right of meeting x[30,39] z[-4.8,4.8] */
-    box(scene, 6.7, 0.06, 9.3, new THREE.MeshLambertMaterial({ map: parkTex }), 26.35, -0.17, -7.05); /* row 2: foyer-left x[23,29.7] z[-11.7,-2.4] */
+    box(scene, 6.7, 0.06, 9.3, new THREE.MeshLambertMaterial({ map: parkTex }), 26.35, -0.17, -7.05); /* LEFT row x[23,29.7] z[-11.7,-2.4] */
+    box(scene, 6.7, 0.06, 9.3, new THREE.MeshLambertMaterial({ map: parkTex }), 26.35, -0.17, 7.05); /* RIGHT row x[23,29.7] z[2.4,11.7] */
     var streetTex = canvasTex(1024, 128, function (ctx, w, h) {
       ctx.fillStyle = '#343a42'; ctx.fillRect(0, 0, w, h);
       ctx.fillStyle = '#f5d76e';
@@ -2354,17 +2353,17 @@ export function startOffice(CFG) {
           axis: lane.axis, min: lane.min, max: lane.max });
       }
     });
-    /* parked cars: first row right/east of meeting room, second row
-       left on the meeting-foyer side; owner bay stays west by door */
+    /* parked cars: LEFT row north of meeting room, RIGHT row south
+       of meeting room (mirrored); owner bay stays west by door */
     var bayNames = AGENTS.map(function (a) { return a.project; }).slice(0, 6);
-    var foyerSlots = [-10.2, -7.05, -3.9], eastSlots = [-3.2, 0, 3.2];
-    var eastCount = Math.ceil(bayNames.length / 2);
+    var leftSlots = [-10.2, -7.05, -3.9], rightSlots = [3.9, 7.05, 10.2];
+    var leftCount = Math.ceil(bayNames.length / 2);
     bayNames.forEach(function (name, i) {
-      var east = i < eastCount;
-      var z = east ? eastSlots[i] : foyerSlots[i - eastCount];
+      var left = i < leftCount;
+      var z = left ? leftSlots[i] : rightSlots[i - leftCount];
       var car = makeCar(trafficColors[(i * 3) % trafficColors.length], i % 2 === 0, false);
-      car.position.set(east ? 34.5 : 26.35, -0.14, z);
-      car.rotation.y = east ? Math.PI : 0;
+      car.position.set(26.35, -0.14, z);
+      car.rotation.y = left ? 0 : Math.PI;
       scene.add(car);
       var labelTex = canvasTex(420, 96, function (ctx, w, h) {
         ctx.fillStyle = 'rgba(10,14,20,0.88)'; ctx.fillRect(0, 0, w, h);
@@ -2372,10 +2371,10 @@ export function startOffice(CFG) {
         ctx.fillStyle = '#ffffff'; ctx.font = '700 40px Arial'; ctx.textAlign = 'center';
         ctx.fillText(name, w / 2, 62); ctx.textAlign = 'left';
       });
-      var signX = east ? 30.55 : 23.35;
-      var sign = plane(scene, 2.5, 0.57, texMat(labelTex, false), signX, 0.55, z, east ? -Math.PI / 2 : Math.PI / 2);
+      var signX = left ? 23.35 : 29.35;
+      var sign = plane(scene, 2.5, 0.57, texMat(labelTex, false), signX, 0.55, z, left ? Math.PI / 2 : -Math.PI / 2);
       sign.rotation.x = -0.18;
-      cyl(scene, 0.035, 0.035, 0.55, mat(CHARCOAL, 0.5, 0.5), east ? 30.6 : 23.3, 0.12, z);
+      cyl(scene, 0.035, 0.035, 0.55, mat(CHARCOAL, 0.5, 0.5), left ? 23.3 : 29.4, 0.12, z);
     });
     /* Owner premium car in the reserved bay near the entrance */
     box(scene, 4.5, 0.06, 3.6, mat(0x3c434c, 0.95), -26.75, -0.17, 7.2);

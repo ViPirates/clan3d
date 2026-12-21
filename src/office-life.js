@@ -441,8 +441,8 @@ export function officePlanIssues(plan = OFFICE_PLAN) {
     ownerCarBay: { minX: -29, maxX: -24.5, minZ: 5.4, maxZ: 9.0 },
     westRoad: { minX: -38, maxX: -31, minZ: -24, maxZ: 23 },
     entrancePath: { minX: -29.8, maxX: -22.2, minZ: -1.7, maxZ: 1.7 },
-    parkingMeetingRight: { minX: 30, maxX: 39, minZ: -4.8, maxZ: 4.8 },
-    parkingFoyerLeft: { minX: 23, maxX: 29.7, minZ: -11.7, maxZ: -2.4 },
+    parkingMeetingLeft: { minX: 23, maxX: 29.7, minZ: -11.7, maxZ: -2.4 },
+    parkingMeetingRight: { minX: 23, maxX: 29.7, minZ: 2.4, maxZ: 11.7 },
     eastRoad: { minX: 41, maxX: 48, minZ: -24, maxZ: 23 },
     eastFootpath: { minX: 39.8, maxX: 41, minZ: -24, maxZ: 23 },
   };
@@ -539,16 +539,16 @@ export const FURNITURE_RECTS = [
   rect("hallPlantW1", -13.2, -1.3, 0.5, 0.5),
   rect("hallPlantW2", -13.2, 1.3, 0.5, 0.5),
 ];
-// Staff parking flanks the MEETING ROOM wing (Vi correction):
-// FIRST row restored on the RIGHT/east of the meeting room
-// (x[30,39] z[-4.8,4.8], 3 bays); SECOND row moved to the LEFT
-// side, on the meeting-foyer side — the open north-east quadrant
-// beside the foyer/meeting wing (x[23,29.7] z[-11.7,-2.4], 3 bays).
-// Total staff bays preserved at 6; owner/director reserved bay
-// stays west near the entrance. No staff row at the west entrance.
+// Staff parking: SIMPLE LEFT/RIGHT flanking the MEETING ROOM wing
+// (Vi correction): one row on EACH long side of the meeting room —
+// LEFT/north row x[23,29.7] z[-11.7,-2.4] and RIGHT/south row
+// x[23,29.7] z[2.4,11.7], mirrored arrangement, 3 bays each.
+// Nothing in front of the meeting foyer, nothing beyond the east
+// end. Total staff bays preserved at 6; owner/director reserved
+// bay stays west near the entrance.
 export const PARKING_BAYS = [
-  ...[-3.2, 0, 3.2].map((cz, i) => ({ name: `meeting-right-${i + 1}`, side: "meeting-right", row: 1, ...rect(`meeting-right-${i + 1}`, 34.5, cz, 9.0, 3.2) })),
-  ...[-10.2, -7.05, -3.9].map((cz, i) => ({ name: `foyer-left-${i + 1}`, side: "foyer-left", row: 2, ...rect(`foyer-left-${i + 1}`, 26.35, cz, 6.7, 3.0) })),
+  ...[-10.2, -7.05, -3.9].map((cz, i) => ({ name: `meeting-left-${i + 1}`, side: "meeting-left", row: 1, ...rect(`meeting-left-${i + 1}`, 26.35, cz, 6.7, 3.0) })),
+  ...[3.9, 7.05, 10.2].map((cz, i) => ({ name: `meeting-right-${i + 1}`, side: "meeting-right", row: 2, ...rect(`meeting-right-${i + 1}`, 26.35, cz, 6.7, 3.0) })),
   { name: "owner", side: "west", reserved: true, ...rect("owner", -26.75, 7.2, 4.5, 3.6) },
 ];
 // Global zero-overlap audit: furniture vs furniture, furniture and
@@ -582,6 +582,7 @@ export function layoutAuditIssues(seats = []) {
     treeNE1: rect("treeNE1", 26, -13.2, 1.9, 1.9),
     treeNE2: rect("treeNE2", 37.5, -13.2, 1.7, 1.7),
     treeSE: rect("treeSE", 37.5, 13.2, 1.7, 1.7),
+    treeS1: rect("treeS1", 26, 13.2, 1.9, 1.9),
     southHedge: { minX: -21, maxX: 21, minZ: 14.3, maxZ: 14.8 },
   };
   for (let i = 0; i < PARKING_BAYS.length; i++) {

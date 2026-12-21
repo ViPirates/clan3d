@@ -1,0 +1,350 @@
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0d1117; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    color: #f2f5f9; user-select: none; -webkit-user-select: none;
+    padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px));
+  }
+  #scene { position: fixed; inset: 0; touch-action: none; display: block; }
+  button { font-family: inherit; cursor: pointer; min-height: 2.25rem; }
+  .glass {
+    background: rgba(13, 18, 26, 0.78);
+    border: 1px solid rgba(255,255,255,0.14);
+    box-shadow: 0 10px 30px rgba(0,0,0,0.35);
+  }
+  /* ---------- HUD ---------- */
+  #hud {
+    position: fixed; top: max(env(safe-area-inset-top, 0px), 10px); left: 10px; right: 10px;
+    display: flex; align-items: flex-start; gap: 10px; z-index: 20; pointer-events: none;
+  }
+  #statusCard { border-radius: 16px; padding: 9px 12px 10px; pointer-events: auto; max-width: min(430px, calc(100vw - 130px)); }
+  #conceptBadge {
+    display: inline-block; font-size: 10px; font-weight: 800; letter-spacing: 0.05em; white-space: nowrap;
+    color: #1a1206; background: #f5b93f; border-radius: 6px; padding: 3px 7px; margin-bottom: 6px;
+  }
+  #statusLine { display: flex; align-items: center; gap: 8px; font-size: 16.5px; font-weight: 750; line-height: 1.15; white-space: nowrap; }
+  .liveDot { width: 10px; height: 10px; border-radius: 50%; background: #2ee06f; flex: none;
+    box-shadow: 0 0 0 4px rgba(46,224,111,0.22); }
+  #snapshotLine { font-size: 11.5px; color: #b9c4d4; margin-top: 3px; line-height: 1.3; white-space: nowrap; }
+  #statusCredits { font-size: 12px; font-weight: 800; color: #ffd97a; margin-top: 3px; white-space: nowrap; }
+  #roomsBtn {
+    margin-left: auto; pointer-events: auto; border-radius: 14px; color: #fff;
+    font-size: 15px; font-weight: 700; padding: 12px 18px; display: flex; align-items: center; gap: 8px;
+  }
+  #roomsBtn:active { transform: scale(0.97); }
+  #hint {
+    position: fixed; top: calc(max(env(safe-area-inset-top, 0px), 10px) + 168px); left: 10px; z-index: 15;
+    font-size: 12px; color: #dbe4f0; border-radius: 999px; padding: 7px 12px; pointer-events: none;
+    transition: opacity 0.8s ease;
+  }
+  /* ---------- Rooms panel ---------- */
+  #roomsPanel {
+    position: fixed; top: calc(max(env(safe-area-inset-top, 0px), 10px) + 168px); right: 10px; z-index: 30;
+    width: min(340px, calc(100vw - 20px)); border-radius: 18px; padding: 8px;
+    display: none; max-height: calc(100dvh - 190px); overflow-y: auto;
+  }
+  #roomsPanel.open { display: block; }
+  #roomsPanel h2 { font-size: 12px; letter-spacing: 0.09em; text-transform: uppercase; color: #93a3ba; margin: 8px 10px 6px; }
+  .roomRow { display: flex; align-items: center; gap: 6px; }
+  .roomGo {
+    flex: 1; display: flex; align-items: center; gap: 10px; text-align: left;
+    background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.07);
+    border-radius: 13px; padding: 10px 12px; color: #fff; margin: 3px 0; min-height: 52px;
+  }
+  .roomGo:active { background: rgba(255,255,255,0.14); }
+  .roomSwatch { width: 12px; height: 34px; border-radius: 4px; flex: none; }
+  .roomName { font-size: 15px; font-weight: 700; line-height: 1.2; }
+  .roomMeta { font-size: 12px; color: #a9b7ca; margin-top: 2px; }
+  .roomMeta .dot { color: #2ee06f; }
+  .infoBtn {
+    flex: none; width: 44px; height: 52px; border-radius: 13px; color: #dbe4f0; font-size: 17px;
+    background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.07); margin: 3px 0;
+  }
+  /* ---------- Detail panel ---------- */
+  #detail {
+    position: fixed; z-index: 30; right: 10px; top: calc(max(env(safe-area-inset-top, 0px), 10px) + 168px);
+    width: min(360px, calc(100vw - 20px)); border-radius: 20px; padding: 18px 18px 16px;
+    display: none; max-height: calc(100dvh - 200px); overflow-y: auto;
+    background: rgba(13, 18, 26, 0.94);
+  }
+  #detail.open { display: block; }
+  #detailAccent { height: 5px; border-radius: 3px; margin-bottom: 13px; }
+  #detailProject { font-size: 23px; font-weight: 800; line-height: 1.12; padding-right: 40px; }
+  #detailSub { font-size: 13px; color: #a9b7ca; margin-top: 3px; }
+  #detailClose {
+    position: absolute; top: 12px; right: 12px; width: 38px; height: 38px; border-radius: 50%;
+    background: rgba(255,255,255,0.09); border: 1px solid rgba(255,255,255,0.12); color: #fff; font-size: 16px; line-height: 1;
+  }
+  .statusPill {
+    display: inline-flex; align-items: center; gap: 7px; margin-top: 13px;
+    background: rgba(46,224,111,0.14); border: 1px solid rgba(46,224,111,0.4); color: #7df0a8;
+    font-size: 13px; font-weight: 750; border-radius: 999px; padding: 6px 12px;
+  }
+  .statusPill .liveDot { width: 8px; height: 8px; }
+  .statusPill.quiet { background: rgba(148,163,184,0.16); border-color: rgba(148,163,184,0.45); color: #cbd5e1; }
+  .statusPill.quiet .liveDot { background: #94a3b8; box-shadow: none; }
+  .statusPill.amber { background: rgba(245,185,63,0.16); border-color: rgba(245,185,63,0.55); color: #ffd97a; }
+  .statusPill.amber .liveDot { background: #f5b93f; box-shadow: 0 0 0 4px rgba(245,185,63,0.22); }
+  #detailTask { font-size: 15.5px; line-height: 1.5; margin: 14px 0 4px; color: #eef3fa; }
+  .factGrid { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin-top: 14px; }
+  .fact { background: rgba(255,255,255,0.055); border: 1px solid rgba(255,255,255,0.07); border-radius: 13px; padding: 10px 12px; }
+  .factLabel { font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; color: #93a3ba; font-weight: 700; }
+  .factValue { font-size: 16px; font-weight: 750; margin-top: 3px; font-variant-numeric: tabular-nums; }
+  #detailGithub { margin-top: 13px; font-size: 13.5px; line-height: 1.55; color: #c9d5e5;
+    background: rgba(255,255,255,0.045); border: 1px solid rgba(255,255,255,0.07); border-radius: 13px; padding: 11px 13px; }
+  #detailGithub b { color: #fff; }
+  #detailGithub .ok { color: #7df0a8; font-weight: 700; }
+  #detailGithub .bad { color: #ff9d8a; font-weight: 700; }
+  #goRoomBtn {
+    width: 100%; margin-top: 14px; border: none; border-radius: 14px; padding: 14px;
+    font-size: 15.5px; font-weight: 800; color: #fff;
+  }
+  /* ---------- Controls ---------- */
+  #joystick {
+    position: fixed; left: 18px; z-index: 20; width: 124px; height: 124px; border-radius: 50%;
+    bottom: calc(max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)) + 22px);
+    background: rgba(13,18,26,0.42); border: 1.5px solid rgba(255,255,255,0.28);
+    touch-action: none;
+  }
+  #joystick .ring { position: absolute; inset: 30px; border-radius: 50%; border: 1px dashed rgba(255,255,255,0.22); }
+  #knob {
+    position: absolute; left: 50%; top: 50%; width: 54px; height: 54px; border-radius: 50%;
+    transform: translate(-50%, -50%);
+    background: radial-gradient(circle at 35% 30%, rgba(255,255,255,0.95), rgba(205,215,228,0.88) 60%, rgba(150,163,182,0.9));
+    box-shadow: 0 6px 18px rgba(0,0,0,0.4); pointer-events: none;
+  }
+  #joystick.auto { border-color: #2ee06f; box-shadow: 0 0 0 3px rgba(46,224,111,0.3); }
+  #joyLabel {
+    position: fixed; left: 18px; width: 124px; text-align: center; z-index: 20; pointer-events: none;
+    bottom: calc(max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)) + 4px);
+    font-size: 10.5px; font-weight: 700; letter-spacing: 0.07em; color: rgba(255,255,255,0.75);
+    text-shadow: 0 1px 4px rgba(0,0,0,0.6);
+  }
+  #lookBtns {
+    position: fixed; right: 18px; z-index: 20; display: flex; gap: 10px;
+    bottom: calc(max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)) + 30px);
+  }
+  .lookBtn {
+    width: 58px; height: 58px; border-radius: 50%; color: #fff; font-size: 20px;
+    background: rgba(13,18,26,0.5); border: 1.5px solid rgba(255,255,255,0.28);
+    touch-action: none;
+  }
+  .lookBtn:active { background: rgba(255,255,255,0.22); }
+  #wherePill {
+    position: fixed; right: 18px; z-index: 20; border-radius: 999px; padding: 8px 14px;
+    bottom: calc(max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)) + 100px);
+    font-size: 13px; font-weight: 750; pointer-events: none; display: flex; align-items: center; gap: 8px;
+  }
+  #whereDot { width: 9px; height: 9px; border-radius: 50%; background: #f5b93f; }
+  #talkBtn {
+    position: fixed; left: 50%; transform: translateX(-50%); z-index: 24; display: none;
+    bottom: calc(max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)) + 158px);
+    border-radius: 999px; color: #1a1206; background: #f5b93f; border: none;
+    font-size: 15.5px; font-weight: 850; padding: 13px 24px; min-height: 48px;
+    box-shadow: 0 10px 28px rgba(0,0,0,0.4);
+  }
+  #talkPanel {
+    position: fixed; z-index: 35; display: none; left: 10px; right: 10px;
+    bottom: calc(max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)) + 10px);
+    width: min(430px, calc(100vw - 20px)); margin: 0 auto; border-radius: 20px; padding: 17px;
+  }
+  #talkPanel.open { display: block; }
+  #talkName { font-size: 19px; font-weight: 850; padding-right: 42px; }
+  #talkReply { font-size: 15.5px; line-height: 1.5; color: #eef3fa; margin: 10px 0 14px; }
+  #talkClose {
+    position: absolute; top: 12px; right: 12px; width: 38px; height: 38px; border-radius: 50%;
+    background: rgba(255,255,255,0.09); border: 1px solid rgba(255,255,255,0.12); color: #fff; font-size: 16px;
+  }
+  #talkChoices { display: flex; gap: 8px; flex-wrap: wrap; }
+  #talkChoices button {
+    flex: 1; border-radius: 12px; padding: 12px 8px; min-height: 46px;
+    background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.16);
+    color: #fff; font-size: 14.5px; font-weight: 800; white-space: nowrap;
+  }
+  #toast {
+    position: fixed; left: 50%; transform: translateX(-50%) translateY(8px); z-index: 25;
+    bottom: calc(max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)) + 162px);
+    border-radius: 999px; padding: 9px 16px; font-size: 13.5px; font-weight: 700;
+    opacity: 0; pointer-events: none; transition: opacity 0.35s ease, transform 0.35s ease; text-align: center;
+    max-width: calc(100vw - 24px); overflow: hidden; text-overflow: ellipsis;
+  }
+  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  #errBox {
+    position: fixed; inset: auto 12px 12px 12px; z-index: 99; display: none;
+    background: #4a1414; color: #ffd9d9; border-radius: 12px; padding: 12px 14px; font-size: 13px; line-height: 1.45;
+  }
+
+  /* ---------- View toggle + top-view activity panel ---------- */
+  #viewBar {
+    position: fixed; left: 10px; right: 10px; z-index: 22;
+    top: calc(max(env(safe-area-inset-top, 0px), 10px) + 94px);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; pointer-events: none;
+    flex-wrap: wrap;
+  }
+  #topBtns { margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
+  #zoomBtns {
+    position: fixed; right: 10px; top: 46%; transform: translateY(-50%); z-index: 22;
+    display: none; flex-direction: column; gap: 8px;
+  }
+  body[data-view="top"] #zoomBtns { display: flex; }
+  #zoomBtns button {
+    width: 48px; height: 48px; border-radius: 15px; color: #fff;
+    font-size: 25px; font-weight: 800; line-height: 1;
+  }
+  #viewToggle { display: flex; gap: 4px; border-radius: 16px; padding: 4px; pointer-events: auto; }
+  #viewToggle button {
+    border: none; background: transparent; color: #b9c4d4; border-radius: 12px;
+    font-size: 15.5px; font-weight: 800; padding: 10px 20px; min-height: 44px;
+  }
+  #viewToggle button.active { background: #f5b93f; color: #1a1206; }
+  #wholeBtn {
+    display: none; pointer-events: auto; border-radius: 14px; color: #fff;
+    font-size: 14.5px; font-weight: 750; padding: 12px 16px; min-height: 44px;
+  }
+  body[data-view="top"] #wholeBtn { display: block; }
+  #topBtns { display: flex; gap: 8px; align-items: center; pointer-events: none; }
+  #camerasBtn {
+    pointer-events: auto; border-radius: 14px; color: #fff; min-height: 46px;
+    font-size: 14.5px; font-weight: 750; padding: 12px 15px;
+  }
+  #cameraOverlay {
+    position: fixed; z-index: 45; display: none; flex-direction: column; gap: 10px;
+    left: 10px; right: 10px; border-radius: 20px; padding: 14px;
+    top: calc(max(env(safe-area-inset-top, 0px), 10px) + 6px);
+    bottom: calc(max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)) + 10px);
+  }
+  #cameraOverlay.open { display: flex; }
+  #camHeader, #camFooter { display: flex; align-items: center; gap: 10px; }
+  #camTitle { font-size: 20px; font-weight: 850; line-height: 1.15; }
+  #camSub { font-size: 12.5px; color: #a9b7ca; margin-top: 2px; }
+  #camClose {
+    margin-left: auto; width: 42px; height: 42px; border-radius: 50%; flex: none;
+    background: rgba(255,255,255,0.09); border: 1px solid rgba(255,255,255,0.14); color: #fff; font-size: 17px;
+  }
+  #camCanvas { width: 100%; aspect-ratio: 16 / 9; max-height: calc(100% - 150px); margin: auto 0; background: #0b1018; border-radius: 14px; }
+  #camStatus { flex: 1; font-size: 13px; color: #c9d5e5; line-height: 1.4; text-align: center; }
+  .camNav {
+    border-radius: 12px; color: #fff; font-size: 14.5px; font-weight: 800; padding: 12px 16px;
+    background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.14); min-height: 46px;
+  }
+  .rotateBtn {
+    display: none; pointer-events: auto; width: 46px; height: 46px; border-radius: 14px;
+    color: #fff; font-size: 21px; font-weight: 800; line-height: 1;
+  }
+  body[data-view="top"] .rotateBtn { display: block; }
+  body[data-view="top"] #joystick, body[data-view="top"] #joyLabel,
+  body[data-view="top"] #lookBtns, body[data-view="top"] #wherePill { display: none; }
+  body[data-view="top"] #toast {
+    bottom: auto; top: calc(max(env(safe-area-inset-top, 0px), 10px) + 150px);
+    font-size: 13px; padding: 8px 14px; white-space: normal; line-height: 1.3;
+  }
+  body[data-view="top"] #hint { display: none; }
+  #activityPanel {
+    position: fixed; left: 10px; z-index: 21; display: none;
+    width: min(440px, calc(100vw - 20px)); border-radius: 18px; padding: 11px 12px 12px;
+    bottom: calc(max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)) + 10px);
+  }
+  body[data-view="top"] #activityPanel { display: block; }
+  #legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; font-weight: 700; color: #c9d5e5; }
+  #legend .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; }
+  #feedToggle {
+    width: 100%; margin-top: 8px; text-align: left; background: rgba(255,255,255,0.055);
+    border: 1px solid rgba(255,255,255,0.08); border-radius: 11px; padding: 9px 11px;
+    color: #fff; font-size: 13.5px; font-weight: 750; min-height: 40px;
+  }
+  #feedGrid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 9px; }
+  @media (min-width: 701px) { #feedToggle { display: none; } }
+  @media (max-width: 700px) {
+    #statusCard { padding: 9px 12px; border-radius: 15px; }
+    #conceptBadge { font-size: 9px; padding: 2px 6px; margin-bottom: 4px; }
+    #snapshotLine, #statusCredits { font-size: 10.5px; margin-top: 2px; }
+    #roomsBtn { padding: 10px 14px; font-size: 14.5px; }
+    #viewToggle button { padding: 9px 16px; font-size: 15px; }
+    #topBtns button { padding: 9px 12px; font-size: 14px; min-height: 42px; }
+    #activityPanel { padding: 10px 12px; }
+    #legend { font-size: 11.5px; gap: 10px; }
+    #previewBtn { padding: 11px; font-size: 15px; }
+    #feedGrid { display: none; }
+    #activityPanel.open #feedGrid { display: grid; }
+    #activityNote { display: none; }
+    #legend { font-size: 11.5px; gap: 4px 10px; }
+  }
+  .feedChip {
+    text-align: left; background: rgba(255,255,255,0.055); border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 11px; padding: 7px 10px; color: #fff; min-height: 44px; min-width: 0;
+  }
+  .feedChip:active { background: rgba(255,255,255,0.14); }
+  .feedName { font-size: 13px; font-weight: 750; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .feedState { font-size: 11.5px; color: #a9b7ca; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .feedState .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
+  #previewBtn {
+    width: 100%; margin-top: 10px; border: none; border-radius: 13px; padding: 13px 12px;
+    background: #f5b93f; color: #1a1206; font-size: 15px; font-weight: 850; min-height: 48px;
+  }
+  #previewBtn:disabled { opacity: 0.55; }
+  #previewBtn.approve { background: #2ee06f; color: #06240f; }
+  #activityNote { font-size: 11.5px; color: #93a3ba; margin-top: 7px; line-height: 1.35; }
+  @media (max-width: 560px) {
+    #detail {
+      left: 10px; right: 10px; top: auto; width: auto;
+      bottom: calc(max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)) + 10px);
+      max-height: 62dvh;
+    }
+    #roomsPanel { top: calc(max(env(safe-area-inset-top, 0px), 10px) + 168px); }
+    #viewToggle button { padding: 10px 16px; font-size: 15px; }
+    #wholeBtn { padding: 12px 13px; font-size: 13.5px; }
+    #statusCard { max-width: calc(100vw - 118px); }
+    #conceptBadge { font-size: 8.6px; }
+    #statusLine { font-size: 14.5px; }
+    #snapshotLine { font-size: 10.3px; }
+    #roomsBtn { padding: 11px 14px; font-size: 14.5px; }
+    #statusLine { font-size: 15.5px; }
+    #snapshotLine { font-size: 11.5px; }
+    #hint { display: none; }
+  }
+
+  /* ===== Fix round: slim collapsible HUD so Top View gets the viewport ===== */
+  #hud { top: max(env(safe-area-inset-top, 0px), 8px); left: 8px; right: 8px; gap: 8px; }
+  #statusCard { border-radius: 13px; padding: 6px 10px 7px; max-width: calc(100vw - 118px); }
+  #conceptBadge { font-size: 8.5px; padding: 2px 6px; margin-bottom: 3px; }
+  #statusLine { font-size: 14.5px; gap: 6px; }
+  #snapshotLine { font-size: 10.5px; margin-top: 2px; }
+  #statusCredits { font-size: 10.5px; margin-top: 0; }
+  #roomsBtn { border-radius: 13px; font-size: 14px; padding: 9px 13px; min-height: 44px; }
+  #viewBar { top: calc(max(env(safe-area-inset-top, 0px), 8px) + 68px); left: 8px; right: 8px; flex-wrap: nowrap; }
+  #viewToggle { border-radius: 13px; padding: 3px; }
+  #viewToggle button { font-size: 14px; padding: 8px 14px; min-height: 38px; border-radius: 10px; }
+  #topBtns { gap: 6px; flex-wrap: nowrap; }
+  #topBtns button { padding: 8px 10px; font-size: 13px; min-height: 40px; border-radius: 12px; }
+  .rotateBtn { width: 40px; height: 40px; font-size: 18px; }
+  #roomsPanel, #detail { top: calc(max(env(safe-area-inset-top, 0px), 8px) + 110px); }
+  #hint { top: calc(max(env(safe-area-inset-top, 0px), 8px) + 110px); }
+  body[data-view="top"] #toast { top: auto; bottom: calc(max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)) + 66px); }
+  /* slim bottom control row: Activity (collapsible) + permission preview */
+  #activityPanel { left: 8px; right: 8px; width: auto; max-width: 560px; border-radius: 15px; padding: 7px;
+    bottom: calc(max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)) + 8px); }
+  body[data-view="top"] #activityPanel { display: flex; flex-wrap: wrap; align-items: stretch; gap: 7px; }
+  #legend { order: 3; } #feedGrid { order: 4; } #activityNote { order: 5; }
+  #legend, #activityNote { display: none; width: 100%; }
+  #activityPanel.open #legend { display: flex; }
+  #activityPanel.open #activityNote { display: block; }
+  #feedGrid { display: none; width: 100%; }
+  #activityPanel.open #feedGrid { display: grid; }
+  #feedToggle { display: block; order: 1; flex: 1 1 42%; width: auto; margin-top: 0; min-height: 44px; font-size: 13px; padding: 8px 10px; }
+  #previewActionsBtn { order: 6; display: none; width: 100%; border: none; border-radius: 13px;
+    padding: 12px; background: rgba(255,255,255,0.1); color: #fff; font-size: 14px; font-weight: 800; min-height: 44px; }
+  #activityPanel.open #previewActionsBtn { display: block; }
+  #previewBtn { order: 2; flex: 1 1 52%; width: auto; margin-top: 0; min-height: 44px; font-size: 13.5px; padding: 8px 10px; }
+  @media (min-width: 701px) {
+    #activityPanel { right: auto; width: min(440px, calc(100vw - 20px)); }
+    #feedToggle { display: block; }
+  }
+  #viewToggle button, #topBtns button, #previewBtn, #feedToggle { white-space: nowrap; }
+  @media (max-width: 560px) {
+    .rotateBtn { display: none !important; }
+    #detail { top: auto; }
+    #roomsPanel { top: calc(max(env(safe-area-inset-top, 0px), 8px) + 110px); }
+    #statusCard { max-width: calc(100vw - 112px); }
+    #wholeBtn { font-size: 12.5px; padding: 8px 9px; }
+    #camerasBtn { font-size: 12.5px; padding: 8px 9px; }
+  }

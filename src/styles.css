@@ -1,71 +1,57 @@
-* { box-sizing: border-box; margin: 0; }
-html, body { height: 100%; overflow: hidden; }
-body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: #0b1220; color: #f1f5f9; }
-#app { position: fixed; inset: 0; }
-#scene { position: absolute; inset: 0; }
-#scene canvas { display: block; }
-
-#topbar {
-  position: absolute; top: max(8px, env(safe-area-inset-top)); left: 8px; right: 8px;
-  display: flex; align-items: center; gap: 10px; pointer-events: none; z-index: 5;
+/* Clan3D chrome (landing, scan progress, files/settings panels).
+   The office HUD itself is styled by src/engine.css. */
+#clanBar {
+  position: fixed; right: 10px; bottom: max(env(safe-area-inset-bottom, 0px), 10px);
+  display: flex; gap: 8px; z-index: 40;
 }
-.brand { font-weight: 800; font-size: 19px; background: rgba(10,14,24,.78); padding: 8px 14px; border-radius: 999px; pointer-events: auto; }
-.logo { color: #f59e0b; }
-.badge { font-size: 11px; font-weight: 800; letter-spacing: .06em; background: #f59e0b; color: #111827;
-  padding: 3px 8px; border-radius: 999px; vertical-align: 2px; }
-.badge.live { background: #22c55e; } .badge.repo { background: #38bdf8; }
-.counts { margin-left: auto; background: rgba(10,14,24,.78); padding: 8px 14px; border-radius: 999px;
-  font-size: 13px; pointer-events: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.iconBtn { background: rgba(10,14,24,.78); color: #f1f5f9; border: 0; border-radius: 999px;
-  width: 38px; height: 38px; font-size: 17px; cursor: pointer; pointer-events: auto; flex: none; }
-
-#landing {
-  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
-  width: min(560px, calc(100vw - 32px)); background: rgba(10,14,24,.88);
-  border: 1px solid rgba(148,163,184,.35); border-radius: 22px; padding: 26px 24px; z-index: 6;
-  backdrop-filter: blur(8px); text-align: center;
+#clanBar button {
+  color: #fff; border-radius: 999px; padding: 10px 15px; font-size: 14px; font-weight: 700;
+  border: 1px solid rgba(255,255,255,0.14);
 }
-#landing h1 { font-size: clamp(26px, 6vw, 38px); line-height: 1.12; margin-bottom: 10px; }
-#landing p { color: #cbd5e1; font-size: 15px; line-height: 1.5; }
+.clanCard {
+  position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  width: min(560px, calc(100vw - 32px)); z-index: 60; text-align: center;
+  background: rgba(10,14,24,0.9); border: 1px solid rgba(148,163,184,0.35);
+  border-radius: 22px; padding: 26px 24px; backdrop-filter: blur(8px);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; color: #f2f5f9;
+}
+.clanCard h1 { font-size: clamp(25px, 6vw, 37px); line-height: 1.12; margin: 0 0 10px; }
+.clanCard h2 { margin: 0 0 12px; font-size: 22px; }
+.clanCard p { color: #cbd5e1; font-size: 15px; line-height: 1.5; margin: 0; }
 #repoForm { display: flex; gap: 8px; margin: 18px 0 12px; }
 #repoInput { flex: 1; min-width: 0; padding: 13px 14px; border-radius: 12px; border: 1px solid #334155;
   background: #0f172a; color: #f8fafc; font-size: 15px; }
-button { cursor: pointer; border: 0; border-radius: 12px; padding: 13px 18px; font-size: 15px; font-weight: 700;
-  background: #f59e0b; color: #111827; }
-button.ghost { background: transparent; color: #fbbf24; border: 1px solid #b45309; margin-top: 14px; }
-.hint { font-size: 13px !important; color: #94a3b8 !important; }
-.hint code { color: #fbbf24; }
-.error { color: #fca5a5 !important; min-height: 20px; margin-top: 10px; font-size: 14px !important; }
-
-#panel {
-  position: absolute; right: 8px; top: 58px; width: min(340px, calc(100vw - 16px));
-  max-height: calc(100dvh - 140px); overflow: auto; z-index: 7;
-  background: rgba(10,14,24,.92); border: 1px solid rgba(148,163,184,.35); border-radius: 18px; padding: 16px;
+.clanCard button[type="submit"], #clanPanelBody button.primary {
+  cursor: pointer; border: 0; border-radius: 12px; padding: 13px 18px; font-size: 15px;
+  font-weight: 700; background: #f59e0b; color: #111827;
 }
-.panelHead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
-#panelBody { font-size: 14px; line-height: 1.55; color: #e2e8f0; }
-#panelBody h3 { margin: 14px 0 6px; font-size: 14px; color: #fbbf24; }
-#panelBody ul { padding-left: 18px; } #panelBody li { margin: 5px 0; }
-#panelBody input[type="text"], #panelBody input[type="password"] {
+.clanCard button.ghost {
+  cursor: pointer; background: transparent; color: #fbbf24; border: 1px solid #b45309;
+  border-radius: 12px; padding: 12px 18px; font-size: 15px; font-weight: 700; margin-top: 14px;
+}
+.clanCard .hint { font-size: 13px; color: #94a3b8; }
+.clanCard .hint code { color: #fbbf24; }
+.clanCard .error { color: #fca5a5; min-height: 20px; margin-top: 10px; font-size: 14px; }
+#scanSteps { text-align: left; margin: 0; padding-left: 20px; color: #cbd5e1; font-size: 15px; line-height: 1.7; }
+#scanSteps li.done { color: #86efac; }
+#clanPanel {
+  position: fixed; right: 10px; top: calc(max(env(safe-area-inset-top, 0px), 10px) + 64px);
+  width: min(380px, calc(100vw - 20px)); max-height: calc(100dvh - 150px); overflow: auto;
+  z-index: 55; border-radius: 18px; padding: 16px; color: #e2e8f0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; font-size: 14px; line-height: 1.55;
+}
+.clanPanelHead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+#clanPanelClose { background: transparent; border: 0; color: #fff; font-size: 17px; cursor: pointer; }
+#clanPanelBody h3 { margin: 14px 0 6px; font-size: 14px; color: #fbbf24; }
+#clanPanelBody input[type="text"], #clanPanelBody input[type="password"], #clanPanelBody input[type="search"] {
   width: 100%; padding: 10px 12px; margin: 6px 0 10px; border-radius: 10px;
-  border: 1px solid #334155; background: #0f172a; color: #f8fafc; font-size: 14px; }
-.agentRow { display: flex; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid rgba(148,163,184,.18); cursor: pointer; }
-.dot { width: 11px; height: 11px; border-radius: 50%; flex: none; }
-.agentRow small { color: #94a3b8; display: block; }
-.kv { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; }
-.kv span:first-child { color: #94a3b8; }
-
-#controls {
-  position: absolute; left: 50%; transform: translateX(-50%);
-  bottom: max(10px, env(safe-area-inset-bottom)); display: flex; gap: 8px; z-index: 5;
-  max-width: calc(100vw - 16px); overflow-x: auto; padding: 2px;
+  border: 1px solid #334155; background: #0f172a; color: #f8fafc; font-size: 14px; box-sizing: border-box;
 }
-#controls button { background: rgba(10,14,24,.85); color: #f1f5f9; border: 1px solid rgba(148,163,184,.4);
-  padding: 10px 15px; border-radius: 999px; font-size: 14px; white-space: nowrap; }
-#toast {
-  position: absolute; left: 50%; transform: translateX(-50%); bottom: 66px; z-index: 8;
-  background: rgba(10,14,24,.92); color: #fde68a; padding: 10px 16px; border-radius: 999px;
-  font-size: 14px; opacity: 0; pointer-events: none; transition: opacity .25s; max-width: calc(100vw - 32px); text-align: center;
-}
-#toast.show { opacity: 1; }
-@media (max-width: 480px) { .counts { display: none; } #landing { padding: 20px 16px; } }
+#clanPanelBody .kv { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; }
+#clanPanelBody .kv span:first-child { color: #94a3b8; }
+#clanPanelBody a { color: #38bdf8; }
+.fileRow { display: flex; gap: 8px; align-items: baseline; padding: 6px 0; cursor: pointer;
+  border-bottom: 1px solid rgba(148,163,184,0.15); word-break: break-all; }
+.fileRow .langDot { width: 10px; height: 10px; border-radius: 50%; flex: none; position: relative; top: 1px; }
+.fileRow small { color: #94a3b8; margin-left: auto; flex: none; }
+@media (max-width: 480px) { .clanCard { padding: 20px 16px; } #clanBar button { padding: 9px 11px; font-size: 13px; } }

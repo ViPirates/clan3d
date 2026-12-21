@@ -2,53 +2,148 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="color-scheme" content="dark">
 <title>Clan3D — Your agent clan, live in 3D</title>
-<meta name="description" content="Turn any GitHub repo or agent workflow into a live 3D office. Change the URL, see your clan at work.">
+<meta name="description" content="Clan3D scans any GitHub repo — every file, folder, language and manifest — and builds it as a live 3D office. Change the URL, walk your project.">
+<link rel="stylesheet" href="src/engine.css">
 <link rel="stylesheet" href="src/styles.css">
 <script type="importmap">
 { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
 </script>
 </head>
-<body>
-<div id="app">
-  <div id="scene" aria-label="3D agent office"></div>
+<body data-view="top">
+<canvas id="scene"></canvas>
 
-  <header id="topbar">
-    <div class="brand"><span class="logo">◆</span> Clan3D <span id="modeBadge" class="badge">DEMO</span></div>
-    <div id="counts" class="counts"></div>
-    <button id="menuBtn" class="iconBtn" aria-label="Menu">☰</button>
-  </header>
+<div id="hud">
+  <div id="statusCard" class="glass">
+    <span id="conceptBadge">DEMO</span>
+    <div id="statusLine"><span class="liveDot"></span><span>Loading office…</span></div>
+    <div id="dataLine"><span id="statusCredits"></span></div>
+  </div>
+  <button id="roomsBtn" class="glass" aria-label="Open room list">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+    Rooms
+  </button>
+</div>
+<div id="viewBar">
+  <div id="viewToggle" class="glass" role="group" aria-label="Choose view">
+    <button id="topViewBtn" class="active" aria-pressed="true">Top View</button>
+    <button id="walkViewBtn" aria-pressed="false">Walk</button>
+  </div>
+  <div id="topBtns">
+    <button id="camerasBtn" class="glass" aria-label="Open office cameras">Cameras</button>
+    <button id="rotateLeftBtn" class="glass rotateBtn" aria-label="Rotate view left">⟲</button>
+    <button id="rotateRightBtn" class="glass rotateBtn" aria-label="Rotate view right">⟳</button>
+    <button id="wholeBtn" class="glass">Whole office</button>
+  </div>
+</div>
+<div id="zoomBtns">
+  <button id="zoomInBtn" class="glass" aria-label="Zoom in">+</button>
+  <button id="zoomOutBtn" class="glass" aria-label="Zoom out">−</button>
+</div>
+<div id="hint" class="glass">Drag to rotate 360° · Pinch or double-tap to zoom · Two fingers to pan</div>
+<div id="activityPanel" class="glass" aria-label="Agent activity">
+  <div id="legend">
+    <span><span class="dot" style="background:#2ee06f"></span>Working</span>
+    <span><span class="dot" style="background:#f5b93f"></span>Needs permission</span>
+    <span><span class="dot" style="background:#94a3b8"></span>Quiet</span>
+    <span><span class="dot" style="background:#60a5fa"></span>Done</span>
+  </div>
+  <button id="feedToggle" aria-expanded="false">Activity ▸</button>
+  <div id="feedGrid"></div>
+  <button id="previewBtn">Permission walk (demo)</button>
+  <button id="previewActionsBtn">Preview actions (demo)</button>
+  <div id="activityNote">Permission preview is a labelled demo. Real requests walk to the owner cabin.</div>
+</div>
 
-  <section id="landing">
-    <h1>Your agent clan, live in 3D.</h1>
-    <p>Paste any GitHub repo — Clan3D turns it into a live 3D office: contributors become your clan,
-       pull requests become tasks, workflow runs become work in progress.</p>
+<div id="cameraOverlay" class="glass" role="dialog" aria-label="Office cameras">
+  <div id="camHeader">
+    <div><div id="camTitle">Office Cameras</div><div id="camSub">Tap a camera</div></div>
+    <button id="camClose" aria-label="Close cameras">✕</button>
+  </div>
+  <canvas id="camCanvas" width="1280" height="720"></canvas>
+  <div id="camFooter">
+    <button class="camNav" id="camPrev">◀ Prev</button>
+    <div id="camStatus">Camera grid from the cabin big screen</div>
+    <button class="camNav" id="camNext">Next ▶</button>
+  </div>
+</div>
+<div id="roomsPanel" class="glass" role="dialog" aria-label="Rooms and agents">
+  <h2>Jump to a room</h2>
+  <div id="roomsList"></div>
+</div>
+
+<div id="detail" class="glass" role="dialog" aria-label="Agent details">
+  <div id="detailAccent"></div>
+  <button id="detailClose" aria-label="Close details">✕</button>
+  <div id="detailProject"></div>
+  <div id="detailSub"></div>
+  <span class="statusPill" id="detailStatusPill"><span class="liveDot"></span><span id="detailStatusText">Working</span></span>
+  <p id="detailTask"></p>
+  <div class="factGrid">
+    <div class="fact"><div class="factLabel">Running for</div><div class="factValue" id="detailRuntime">—</div></div>
+    <div class="fact"><div class="factLabel">Last activity</div><div class="factValue" id="detailLast">—</div></div>
+  </div>
+  <div id="detailGithub"></div>
+  <button id="goRoomBtn">Go to this room</button>
+</div>
+
+<div id="joystick" role="button" tabindex="0" aria-label="Walk joystick. Drag to walk, tap to auto-walk."><div class="ring"></div><div id="knob"></div></div>
+<div id="joyLabel">WALK</div>
+<div id="wherePill" class="glass"><span id="whereDot"></span><span id="whereText">Lobby</span></div>
+<div id="lookBtns">
+  <button class="lookBtn" id="lookLeft" aria-label="Look left">◀</button>
+  <button class="lookBtn" id="lookRight" aria-label="Look right">▶</button>
+</div>
+<button id="talkBtn" class="glass" aria-label="Talk to agent">Talk</button>
+<div id="talkPanel" class="glass" role="dialog" aria-label="Talk to agent">
+  <button id="talkClose" aria-label="Close conversation">✕</button>
+  <div id="talkName"></div>
+  <div id="talkReply"></div>
+  <div id="talkChoices">
+    <button data-talk="status">Status?</button>
+    <button data-talk="blocker">Any blocker?</button>
+    <button data-talk="keep">Keep going</button>
+  </div>
+</div>
+<div id="toast" class="glass"></div>
+<div id="errBox"></div>
+
+
+  <!-- Clan3D chrome: landing / scan / files / settings (engine HUD above) -->
+  <nav id="clanBar">
+    <button id="clanFilesBtn" class="glass" hidden>Files</button>
+    <button id="clanScanBtn" class="glass" hidden>Scan</button>
+    <button id="clanOpenBtn" class="glass">Open repo</button>
+    <button id="clanSettingsBtn" class="glass">Settings</button>
+  </nav>
+  <section id="landing" class="clanCard">
+    <h1>Your project, as a live 3D office.</h1>
+    <p>Paste any GitHub repo — Clan3D <strong>scans every file</strong> and builds the office from your
+       project itself: folders become rooms, languages and dependencies go on the boards,
+       contributors sit where their commits touched code.</p>
     <form id="repoForm">
       <input id="repoInput" type="text" inputmode="url" autocomplete="off" spellcheck="false"
              placeholder="owner/repo  or  https://github.com/owner/repo" aria-label="GitHub repository">
-      <button type="submit">Open office</button>
+      <button type="submit">Scan &amp; open office</button>
     </form>
     <p class="hint">URL trick: <code id="urlTrick">…/owner/repo</code> opens that repo directly, like GitHub1s.
-       Add a <code>.clan3d.json</code> to your repo to name your own agents, or push live events from any provider.</p>
+       Add a <code>.clan3d.json</code> to name your own agents, or push live events from any provider.</p>
     <button id="demoBtn" class="ghost">Watch the demo clan</button>
     <p id="landingError" class="error" role="alert"></p>
   </section>
-
-  <aside id="panel" hidden>
-    <div class="panelHead"><strong id="panelTitle">Clan</strong><button id="panelClose" class="iconBtn" aria-label="Close">✕</button></div>
-    <div id="panelBody"></div>
+  <section id="scanOverlay" class="clanCard" hidden aria-live="polite">
+    <h2 id="scanTitle">Scanning project…</h2>
+    <ul id="scanSteps"></ul>
+    <p id="scanMeta" class="hint"></p>
+  </section>
+  <aside id="clanPanel" class="glass" hidden>
+    <div class="clanPanelHead"><strong id="clanPanelTitle">Clan3D</strong>
+      <button id="clanPanelClose" aria-label="Close">✕</button></div>
+    <div id="clanPanelBody"></div>
   </aside>
 
-  <nav id="controls">
-    <button data-act="zoomIn" aria-label="Zoom in">+</button>
-    <button data-act="zoomOut" aria-label="Zoom out">−</button>
-    <button data-act="reset">Whole office</button>
-    <button data-act="feed">Activity</button>
-    <button data-act="settings">Settings</button>
-  </nav>
-  <div id="toast" role="status"></div>
-</div>
 <script type="module" src="src/main.js"></script>
 </body>
 </html>

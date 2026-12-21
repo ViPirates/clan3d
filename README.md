@@ -11,9 +11,14 @@ https://vipirates.github.io/clan3d/facebook/react
 https://vipirates.github.io/clan3d/?repo=facebook/react
 ```
 
-No install, no sign-up for public repos. Clan3D reads the public GitHub API from your browser:
-contributors become your clan, open PRs and issues become tasks, Actions workflow runs become
-live work (running = working, failed = needs you, green = done), and commits fill the activity feed.
+No install, no sign-up for public repos. Clan3D **scans the whole project** from your browser —
+full file tree, README, languages and manifests — and builds the office from it: folders become
+rooms (Frontend, Backend, QA Lab, DevOps…), contributors sit where their recent commits touched
+files, languages/dependencies/CI go on the boards, and the Files explorer lists every scanned
+file. Open PRs and issues become tasks, Actions runs become live work (running = working,
+failed = needs you, green = done), and commits fill the activity feed.
+See [docs/SCAN.md](docs/SCAN.md) for exactly what is read and the API budget (~14 requests,
+cached for 10 minutes).
 
 ## Quick start
 
@@ -68,11 +73,18 @@ the right room with the right behaviour. A WebSocket endpoint works as well as S
 
 ## Features
 
-- 360° top view with pinch/wheel/button zoom, tap-an-agent detail, slim mobile HUD
-- Owner cabin with live-updates + credits big screen, research room, meeting room, canteen with
-  vending machine, rest room with a live gaming setup
-- Standard desks: monitor squarely facing the agent, laptop, keyboard, mouse, PC tower
-- Activity feed, status counts, credits board (only when real data provides credits)
+- The full agent-office experience: 360° top view and first-person walk mode (joystick,
+  drag-look, WASD, collision, doorways), Rooms jump list, tap-an-agent detail and talk
+- Owner cabin with CCTV camera grid big screen (camera in every room, tap a feed full-screen),
+  credits board (only when real data provides credits) and live updates feed
+- Research room, glass meeting room, canteen with vending machine, rest room with a live
+  gaming setup (animated racing game, sofa facing the TV, console + controllers)
+- Small-city exterior: crossroads with traffic lights, moving cars that stop at red, parked
+  cars, neighbouring buildings, trees and footpaths
+- Agents with realistic working behaviour (eyes on screen, blinking, typing, mouse, coffee,
+  stretch), activity actions, permission walk to the owner cabin with decision bubble,
+  walk-view greetings and Status?/Any blocker?/Keep going conversations
+- Full-range zoom (whole city to one laptop), full-DPR rendering with adaptive step-down
 - Demo mode with a clearly labelled sample clan; honest empty/error states, no fake data
 - Optional GitHub token (Settings) for private repos and higher rate limits — stored only in
   your browser's localStorage, sent only to `api.github.com`
@@ -82,10 +94,13 @@ the right room with the right behaviour. A WebSocket endpoint works as well as S
 Static site, no build step. Vanilla JS modules + Three.js (CDN):
 
 ```
-index.html          landing + HUD shell        404.html   GitHub Pages /owner/repo trick
-src/scene.js        3D office (coordinate-plan layout, agents, animation)
-src/main.js         modes + HUD wiring         src/config.js   .clan3d.json validation
-src/github.js       GitHub API -> clan mapping src/events.js   live event format + reducer
+index.html          landing/scan/files chrome + office HUD   404.html  Pages /owner/repo trick
+src/engine.js       the office engine (genericised viewer code; all names/rooms/agents
+                    come from config — see src/office-config.js)
+src/engine.css      office HUD styles          src/styles.css  Clan3D chrome styles
+src/main.js         data-source bootstrap      src/office-config.js  demo/scan/config -> office
+src/github.js       project scan + mapping     src/config.js   .clan3d.json validation
+src/events.js       live event format + reducer
 server/server.js    reference webhook -> SSE bridge (zero deps)
 sdk/                JS + Python event SDKs     tests/          node:test unit tests
 ```
@@ -95,7 +110,9 @@ sdk/                JS + Python event SDKs     tests/          node:test unit te
 - Anonymous GitHub API use is limited to 60 requests/hour per IP; a token raises it to 5,000/hour.
 - "Live" is only as live as the events your provider sends — Clan3D never invents agent activity.
   Demo mode is labelled DEMO; repo mode shows real GitHub state at load time.
-- Up to 8 agents are shown in the office (top contributors in auto mode).
+- The office has 6 project-room slots; extra folders/contributors are listed in the Scan
+  panel and file explorer rather than rendered as rooms.
+- GitHub may truncate the file tree of huge repos — Clan3D labels counts as partial when so.
 - Three.js loads from a CDN; fully offline use needs vendoring (planned).
 
 ## Roadmap
@@ -103,7 +120,7 @@ sdk/                JS + Python event SDKs     tests/          node:test unit te
 - [ ] GitHub OAuth sign-in (private repos without pasting a token)
 - [ ] Provider adapters: OpenClaw / Hermes gateway, OpenAI Agents SDK, LangGraph, CrewAI
 - [ ] GitHub App webhooks for push/PR/workflow live updates without polling
-- [ ] Walk mode (first-person) and office layout editor
+- [ ] Office layout editor and more than 6 project rooms
 - [ ] CI workflow, vendored Three.js, custom domain for the pure domain-swap trick
 - [ ] Hosted version for teams
 

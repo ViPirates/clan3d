@@ -1,0 +1,10 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Clan3D</title>
+<script>
+  // GitHub Pages path trick: /clan3d/owner/repo -> /clan3d/?repo=owner/repo
+  var parts = location.pathname.split("/").filter(Boolean);
+  var base = parts.length >= 3 ? "/" + parts[0] + "/" : "/";
+  var repo = parts.slice(-2).join("/");
+  location.replace(base + "?repo=" + encodeURIComponent(repo));
+</script>

@@ -1711,29 +1711,33 @@ export function startOffice(CFG) {
       greeting:'Hello! I\u2019m ' + OWNER.name + ', ' + OWNER.title + '. Approvals and final decisions happen here.',
       shirt:0x1f2a44, skin:0xc98d64, hair:0x1c1917, hairStyle:'cap', headphones:false }, g, 0, -3.95);
     localCollider(cx, 1, 0, -3.95, 0.8, 0.8);
-    /* Assistant: small desk just inside the cabin entrance */
-    desk(g, 3.05, 3.55, 0, 2.6); localCollider(cx, 1, 3.05, 3.55, 2.7, 1.0);
+    /* Assistant: small desk just inside the cabin entrance, shifted
+       0.35m toward the north wall to fill the gap (seat, monitor,
+       laptop, keyboard, mouse, tower all move with it) */
+    desk(g, 3.05, 3.9, 0, 2.6); localCollider(cx, 1, 3.05, 3.9, 2.7, 1.0);
     /* main monitor centred on the assistant, laptop angled inward, keyboard centred,
        mouse on pad at the right hand, PC tower under the desk */
-    monitor(g, 3.05, 0.77, 3.8, Math.PI, '#b8860b', 'Agents');
-    laptop(g, 4.02, 0.775, 3.62, Math.PI + 0.35, '#f5b93f', ASSISTANT.name, false, 'assistant');
-    keyboard(g, 3.05, 0.77, 3.34, 0);
-    rbox(g, 0.3, 0.015, 0.36, 0.01, mat(0x2b3242, 0.8), 2.47, 0.778, 3.34);
-    rbox(g, 0.11, 0.045, 0.17, 0.02, mat(0x23272e, 0.55), 2.47, 0.81, 3.34);
-    pcTower(g, 2.1, 3.72, 0, 0xf5b93f);
-    cyl(g, 0.05, 0.044, 0.11, mat(0xf5b93f, 0.5), 2.28, 0.83, 3.3);
-    box(g, 0.36, 0.015, 0.5, mat(WHITE, 0.9), 2.32, 0.78, 3.78).rotation.y = -0.15;
+    monitor(g, 3.05, 0.77, 4.15, Math.PI, '#b8860b', 'Agents');
+    laptop(g, 4.02, 0.775, 3.97, Math.PI + 0.35, '#f5b93f', ASSISTANT.name, false, 'assistant');
+    keyboard(g, 3.05, 0.77, 3.69, 0);
+    rbox(g, 0.3, 0.015, 0.36, 0.01, mat(0x2b3242, 0.8), 2.47, 0.778, 3.69);
+    rbox(g, 0.11, 0.045, 0.17, 0.02, mat(0x23272e, 0.55), 2.47, 0.81, 3.69);
+    pcTower(g, 2.1, 4.07, 0, 0xf5b93f);
+    cyl(g, 0.05, 0.044, 0.11, mat(0xf5b93f, 0.5), 2.28, 0.83, 3.65);
+    box(g, 0.36, 0.015, 0.5, mat(WHITE, 0.9), 2.32, 0.78, 4.13).rotation.y = -0.15;
     buildAgent({ id:'assistant', project:ASSISTANT.name + ' \u00b7 Assistant', sub:'Assistant', accent:'#f5b93f', accentHex:0xf5b93f,
       state:'working', bubble:'Coordinating agents', task:'', startMin:0, last:'', side:1, cx:cx,
       greeting:'Hello! I\u2019m ' + ASSISTANT.name + ', coordinating ' + AGENTS.length + ' agents in this office.',
-      shirt:0x374151, skin:0xe0ac84, hair:0x292524, hairStyle:'bun', headphones:true }, g, 3.05, 2.72);
-    localCollider(cx, 1, 3.05, 2.72, 0.75, 0.75);
+      shirt:0x374151, skin:0xe0ac84, hair:0x292524, hairStyle:'bun', headphones:true }, g, 3.05, 3.07);
+    localCollider(cx, 1, 3.05, 3.07, 0.75, 0.75);
     officeChair(g, -1.25, -1.3, Math.PI + 0.18, 0x4b5563); localCollider(cx, 1, -1.25, -1.3, 0.7, 0.7);
     officeChair(g, 1.25, -1.3, Math.PI - 0.18, 0x4b5563); localCollider(cx, 1, 1.25, -1.3, 0.7, 0.7);
     shelf(g, -4.15, -3.25, Math.PI / 2, 0xb8860b); localCollider(cx, 1, -4.15, -3.25, 0.6, 1.7);
     sofa(g, 3.95, 1.5, -Math.PI / 2, 0x27324a, 2.3); localCollider(cx, 1, 3.95, 1.5, 1.1, 2.5);
     plant(g, -3.85, -4.2, 1.15); localCollider(cx, 1, -3.85, -4.2, 0.6, 0.6);
-    plant(g, 4.0, 4.52, 0.9); localCollider(cx, 1, 4.0, 4.52, 0.55, 0.55);
+    /* assistant-desk flower pot moved to the owner's left (south-west)
+       corner, standard corner offset from both walls */
+    plant(g, 3.9, -4.45, 0.9); localCollider(cx, 1, 3.9, -4.45, 0.55, 0.55);
     plant(g, -2.7, 4.3, 0.8); localCollider(cx, 1, -2.7, 4.3, 0.5, 0.5);
     plane(scene, 2.9, 0.74, signPlane(OWNER_OFFICE_LABEL, OWNER.title + ' \u00b7 Permissions', '#8a6508', 2.9, 0.74), cx, 2.86, 1.86, Math.PI);
     box(scene, 3.02, 0.86, 0.06, mat(TRIM, 0.5, 0.3), cx, 2.86, 1.9);
@@ -2187,7 +2191,10 @@ export function startOffice(CFG) {
       wallScreen(g, 1.55, 0.87, texMat(scrTex, true), 3.92, 1.98, scr[1], -Math.PI / 2, true);
     });
     pendant(g, -1.2, 0.3, 0x2a7f8f); pendant(g, 1.2, 0.3, 0x2a7f8f);
-    plant(g, -3.45, 3.4, 1.05); addCollider(-14.55, 4.6, 0.6, 0.6);
+    /* flower pot moved to the diagonal opposite (north-west) corner,
+       clear of the south-wall bookshelves and their standing spots,
+       whiteboard (east), monitor wall (west), door and windows */
+    plant(g, 3.4, 3.45, 1.05); addCollider(-21.4, 4.55, 0.6, 0.6);
     cameraUnit(g, 3.5, 2.85, 3.5, Math.atan2(-3.5, -7), 'CAM \u00b7 Research');
     roomTopSign(g, 'Research Room', 'Whiteboard \u00b7 Books', '#2a7f8f', -2.7, 2.55, 3.1, null, 5.6);
     plane(scene, 2.4, 0.56, signPlane('Research Room', 'Ideas \u00b7 Tests \u00b7 Proof', '#2a7f8f', 2.4, 0.56), -18, 2.62, 3.86, Math.PI);
@@ -4378,7 +4385,7 @@ export function startOffice(CFG) {
             if (!assistantAn.activityWalk) startActivity(assistantAn.agent, {
               activity: 'desk', label: ASSISTANT.name + ' \u00b7 Assistant', seatYaw: Math.PI,
               path: exitRoute(assistantAn.agent).concat(
-                [{ x: 17.5, z: 0 }, { x: 17.5, z: 2.7 }, { x: 16.25, z: 3.55 }, { x: 14.45, z: 4.28 }]) });
+                [{ x: 17.5, z: 0 }, { x: 17.5, z: 2.7 }, { x: 16.25, z: 3.55 }, { x: 14.45, z: 3.93 }]) });
           }, 9000);
         }
       }

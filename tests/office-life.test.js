@@ -377,6 +377,54 @@ test("layout: right-side flower pot removed, no plant/furniture blocks any door 
   assert.deepEqual(layoutAuditIssues([...SEAT_CATALOGUE, ...WAITING_SPOTS]), []);
 });
 
+test("layout: research flower pot in diagonal opposite corner, clear of shelves", async () => {
+  const { RESEARCH_SPOTS, RESEARCH_SHELVES } = await import("../src/office-life.js");
+  const { readFileSync } = await import("node:fs");
+  const plant = FURNITURE_RECTS.find((f) => f.name === "researchPlant");
+  const cx = (plant.minX + plant.maxX) / 2, cz = (plant.minZ + plant.maxZ) / 2;
+  // North-west corner of research room x[-22,-14] z[4,12]: diagonal
+  // opposite the south-wall bookshelves, far from both shelf faces.
+  assert.ok(cx < -21 && cz < 5, `plant corner ${cx},${cz}`);
+  for (const s of RESEARCH_SHELVES)
+    assert.ok(Math.hypot(cx - s.cx, cz - s.cz) > 7, "far from bookshelf");
+  for (const spot of RESEARCH_SPOTS.shelves)
+    assert.ok(Math.hypot(cx - spot.x, cz - spot.z) > 6, "clear of standing spot");
+  // Clear of whiteboard (east wall), monitor wall (west, z>=6.3),
+  // west window (z>=4.9) and research door entry (audit covers swing+lane)
+  assert.ok(plant.maxX < -20, "clear of whiteboard side");
+  assert.ok(plant.maxZ < 4.9, "clear of west window and monitor wall");
+  const engine = readFileSync(new URL("../src/engine.js", import.meta.url), "utf8");
+  assert.match(engine, /plant\(g, 3\.4, 3\.45, 1\.05\); addCollider\(-21\.4, 4\.55/);
+  assert.doesNotMatch(engine, /addCollider\(-14\.55, 4\.6/);
+  assert.deepEqual(layoutAuditIssues([...SEAT_CATALOGUE, ...WAITING_SPOTS]), []);
+});
+
+test("layout: corner pots share one offset standard; assistant desk to wall", async () => {
+  const { POT_CORNER_OFFSET } = await import("../src/office-life.js");
+  const { readFileSync } = await import("node:fs");
+  const centre = (n) => { const f = FURNITURE_RECTS.find((r) => r.name === n);
+    return { x: (f.minX + f.maxX) / 2, z: (f.minZ + f.maxZ) / 2, f }; };
+  // Research pot: NW corner of room x[-22,-14] z[4,12]
+  const rp = centre("researchPlant");
+  assert.equal(+(rp.x - (-22)).toFixed(2), POT_CORNER_OFFSET.x);
+  assert.equal(+(rp.z - 4).toFixed(2), POT_CORNER_OFFSET.z);
+  // Owner-left pot: SW corner of cabin x[13,22] z[2,12] — same offsets
+  const op = centre("ownerLeftPlant");
+  assert.equal(+(op.x - 13).toFixed(2), POT_CORNER_OFFSET.x);
+  assert.equal(+(12 - op.z).toFixed(2), POT_CORNER_OFFSET.z);
+  // Assistant desk shifted toward north wall (gap 1.0m -> 0.65m),
+  // clear of owner desk, big screen, sofa and door (audit)
+  const ad = centre("assistantDesk");
+  assert.ok(ad.f.minZ - 2 < 0.7 && ad.f.minZ - 2 > 0.5, "desk fills wall gap");
+  const engine = readFileSync(new URL("../src/engine.js", import.meta.url), "utf8");
+  assert.match(engine, /desk\(g, 3\.05, 3\.9, 0, 2\.6\)/);
+  assert.match(engine, /g, 3\.05, 3\.07\)/); // seat moved with desk
+  assert.match(engine, /laptop\(g, 4\.02, 0\.775, 3\.97/);
+  assert.match(engine, /plant\(g, 3\.9, -4\.45, 0\.9\)/);
+  assert.doesNotMatch(engine, /plant\(g, 4\.0, 4\.52/);
+  assert.deepEqual(layoutAuditIssues([...SEAT_CATALOGUE, ...WAITING_SPOTS]), []);
+});
+
 test("layout: reception desk shifted back, entrance walkway clear and measured", async () => {
   const { RECEPTIONIST } = await import("../src/office-life.js");
   const desk = FURNITURE_RECTS.find((f) => f.name === "receptionDesk");

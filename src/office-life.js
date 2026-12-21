@@ -519,6 +519,9 @@ export function doorEntryRect(door) {
 }
 const rect = (name, cx, cz, w, d) =>
   ({ name, minX: cx - w / 2, maxX: cx + w / 2, minZ: cz - d / 2, maxZ: cz + d / 2 });
+// One consistent corner-pot standard: every moved corner flower pot
+// sits with its centre this far from each of its two corner walls.
+export const POT_CORNER_OFFSET = { x: 0.6, z: 0.55 };
 // Every free-standing furniture footprint near a door / in the lobby,
 // canteen, research and meeting rooms (world metres, engine-matched).
 export const FURNITURE_RECTS = [
@@ -539,19 +542,27 @@ export const FURNITURE_RECTS = [
   rect("researchTable", -18, 7.7, 3.7, 1.85),
   rect("researchShelfW", -20.7, 11.62, 1.7, 0.6),
   rect("researchShelfE", -15.3, 11.62, 1.7, 0.6),
-  rect("researchPlant", -14.55, 4.6, 0.6, 0.6),
+  // Diagonal opposite (north-west) corner from the bookshelves on
+  // the south wall — never blocks shelf access/standing spots.
+  rect("researchPlant", -21.4, 4.55, 0.6, 0.6),
   rect("meetingTable", 24.89, 0, 2.9, 1.4),
   rect("meetingCredenza", 23.3, 1.82, 1.6, 0.55),
   rect("meetingPlant", 26.85, -1.7, 0.55, 0.55),
   ...[23.89, 24.89, 25.89].flatMap((x) => [
     rect(`meetingChairS${x}`, x, 0.95, 0.5, 0.5),
     rect(`meetingChairN${x}`, x, -0.95, 0.5, 0.5)]),
+  // Owner cabin: assistant desk shifted toward the north wall to fill
+  // the gap; its flower pot moved to the owner's left (south-west)
+  // corner at the standard corner offset.
+  rect("assistantDesk", 14.45, 3.1, 2.7, 1.0),
+  rect("ownerDesk", 17.5, 9.7, 3.85, 1.4),
+  rect("ownerLeftPlant", 13.6, 11.45, 0.6, 0.6),
   rect("hallPlantE1", 20.9, -1.25, 0.55, 0.55),
   rect("hallPlantW1", -13.2, -1.3, 0.5, 0.5),
   rect("hallPlantW2", -13.2, 1.3, 0.5, 0.5),
 ];
 // Staff parking: SIMPLE LEFT/RIGHT flanking the MEETING ROOM wing
-// (Vi correction): one row on EACH long side of the meeting room —
+// one row on EACH long side of the meeting room —
 // LEFT/north row x[23,29.7] z[-11.7,-2.4] and RIGHT/south row
 // x[23,29.7] z[2.4,11.7], mirrored arrangement, 3 bays each.
 // Nothing in front of the meeting foyer, nothing beyond the east
@@ -608,6 +619,41 @@ export function layoutAuditIssues(seats = []) {
         issues.push(`bay ${PARKING_BAYS[i].name} overlaps bay ${PARKING_BAYS[j].name}`);
     for (const [name, o] of Object.entries(obstacles))
       if (hit(PARKING_BAYS[i], o)) issues.push(`bay ${PARKING_BAYS[i].name} overlaps ${name}`);
+  }
+  // Research flower pot: diagonal opposite corner from the south-wall
+  // bookshelves; must clear shelf standing spots, whiteboard (east
+  // wall), monitor wall (west wall), research seats and windows.
+  const rPlant = FURNITURE_RECTS.find((f) => f.name === "researchPlant");
+  const researchFixed = {
+    researchWhiteboard: { minX: -14.25, maxX: -13.95, minZ: 6.9, maxZ: 9.9 },
+    researchMonitorWall: { minX: -22, maxX: -21.75, minZ: 6.3, maxZ: 9.7 },
+    researchSouthWindow: { minX: -18.95, maxX: -17.05, minZ: 11.8, maxZ: 12.2 },
+    researchWestWindow: { minX: -22.2, maxX: -21.8, minZ: 4.9, maxZ: 7.1 },
+  };
+  for (const [name, o] of Object.entries(researchFixed))
+    if (hit(rPlant, o)) issues.push(`researchPlant overlaps ${name}`);
+  for (const spot of RESEARCH_SPOTS.shelves)
+    for (const off of [-0.45, 0, 0.45])
+      if (hit(rPlant, rect("shelfSpot", spot.x + off, spot.z, 0.7, 0.7)))
+        issues.push("researchPlant blocks bookshelf standing spot");
+  for (const s of seats.filter((s) => s.zone === "research"))
+    if (hit(rPlant, rect(s.id, s.x, s.z, 0.6, 0.6)))
+      issues.push(`researchPlant overlaps seat ${s.id}`);
+  // Owner-cabin pot (owner's left corner) + assistant desk: clear of
+  // owner desk, big screen (east wall), CCTV corner (north-west),
+  // south windows; door swing/entry covered by the generic audit.
+  const oPlant = FURNITURE_RECTS.find((f) => f.name === "ownerLeftPlant");
+  const aDesk = FURNITURE_RECTS.find((f) => f.name === "assistantDesk");
+  const ownerFixed = {
+    ownerBigScreen: { minX: 21.7, maxX: 22, minZ: 3.7, maxZ: 8.5 },
+    ownerCctvCorner: { minX: 13.2, maxX: 13.9, minZ: 2.3, maxZ: 3.0 },
+    ownerSouthWindow: { minX: 13.3, maxX: 15.3, minZ: 11.8, maxZ: 12.2 },
+    ownerSofa: { minX: 13.0, maxX: 14.1, minZ: 4.25, maxZ: 6.75 },
+  };
+  for (const [name, o] of Object.entries(ownerFixed)) {
+    if (hit(oPlant, o)) issues.push(`ownerLeftPlant overlaps ${name}`);
+    if (hit(aDesk, o) && name !== "ownerCctvCorner")
+      issues.push(`assistantDesk overlaps ${name}`);
   }
   // Sofas must not cover the canteen/research door gaps or entry lanes.
   const north = FURNITURE_RECTS.find((f) => f.name === "northSofa");

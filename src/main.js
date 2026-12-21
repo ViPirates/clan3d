@@ -8,7 +8,7 @@ import { demoConfig, validateConfig } from "./config.js";
 import { fetchRepoScan, fetchRepoConfig, fetchOwnerScan, LANG_COLORS, roomForPath } from "./github.js";
 import { parseLocationRoute, parseSwapInput, swapUrlFor, bookmarkletCode,
   resolveRefSegments, resolveEntry, selectionForRoute, ENTRY_MARKER } from "./route.js";
-import { demoOfficeConfig, scanToOfficeConfig, configToOfficeConfig, ownerToOfficeConfig, engineActivityFor, esc } from "./office-config.js";
+import { demoOfficeConfig, scanToOfficeConfig, configToOfficeConfig, ownerToOfficeConfig, liveOfficeConfig, engineActivityFor, esc } from "./office-config.js";
 import { applyEvent } from "./events.js";
 
 window.THREE = THREE;
@@ -27,7 +27,7 @@ const bmCode = bookmarkletCode(swapOrigin, basePath);
 console.info(ENTRY_MARKER); // direct-office entry, no landing form
 // Last owner/repo the user opened; root reopens it directly.
 const SELECTION_KEY = "clan3d.lastSelection";
-let currentMode = null; // "demo" | "owner" | "repo"
+let currentMode = null; // "demo" | "owner" | "repo" | "live" | "demo-workflow"
 function rememberSelection(sel) {
   try { localStorage.setItem(SELECTION_KEY, JSON.stringify(sel)); } catch {}
 }
@@ -62,6 +62,15 @@ function startDemo() {
     ];
     let i = 0;
     clearInterval(demoTimer);
+    // Rest rush (demo): four agents head to rest together — each reserves
+    // its own seat beside the others, nobody overlaps.
+    setTimeout(() => {
+      ["atlas", "echo", "nova", "pixel"].forEach(id =>
+        window.Clan3DEngine?.applyAgentUpdate(id, { activity: "gaming", label: "Rest rush (demo)" }));
+      toast("Demo rest rush — four agents, four reserved seats, no overlap");
+      setTimeout(() => ["atlas", "echo", "nova", "pixel"].forEach(id =>
+        window.Clan3DEngine?.applyAgentUpdate(id, { activity: "desk", label: "Back to desk (demo)" })), 16000);
+    }, 24000);
     demoTimer = setInterval(() => {
       const [id, activity, task] = script[i++ % script.length];
       window.Clan3DEngine?.applyAgentUpdate(id, { activity, task, credits: 4000 + Math.floor(Math.random() * 9000) });
@@ -359,37 +368,150 @@ function showSettings() {
     <p>Raises the GitHub API limit (60 → 5,000/hr) and unlocks private repos. Stored only in this
        browser's localStorage, sent only to api.github.com. Use a fine-grained read-only token.</p>
     <input id="tokenInput" type="password" placeholder="github_pat_…" value="${esc(localStorage.getItem("clan3d.githubToken") || "")}">
-    <h3>Live events URL</h3>
-    <p>SSE or WebSocket endpoint streaming Clan3D events (docs/EVENTS.md). Try the reference server in <code>server/</code>.</p>
+    <h3>Live agent workflow</h3>
+    <p>Run your running agents (Claude Code, any provider) in this office:
+       start the reference server (<code>node server/server.js</code>), install the
+       Claude Code hooks (<code>node adapters/claude-code/install.mjs</code>), then
+       open <code>?live=http://localhost:8787/events</code>. Rooms appear per
+       project, subagents sit beside their parent, permission requests queue
+       at the owner cabin. Full guide: <code>docs/AGENT-WORKFLOW.md</code>.</p>
     <input id="eventsInput" type="text" placeholder="http://localhost:8787/events" value="${esc(localStorage.getItem("clan3d.eventsUrl") || "")}">
-    <button id="saveSettings" class="primary" style="width:100%">Save &amp; connect</button>`);
+    <button id="saveSettings" class="primary" style="width:100%">Save &amp; open live office</button>
+    <button id="workflowDemoBtn" class="ghostBtn" style="width:100%">Preview Claude workflow (simulated demo)</button>`);
   $("#saveSettings").onclick = () => {
     localStorage.setItem("clan3d.githubToken", $("#tokenInput").value.trim());
     const url = $("#eventsInput").value.trim();
     localStorage.setItem("clan3d.eventsUrl", url);
     panel.hidden = true;
-    if (url) connectEvents(url); else toast("Settings saved");
+    if (url) location.href = `${location.origin}${basePath}?live=${encodeURIComponent(url)}`;
+    else toast("Settings saved");
+  };
+  $("#workflowDemoBtn").onclick = () => {
+    location.href = `${location.origin}${basePath}?demo=workflow`;
   };
 }
 
 // ---------- Live event adapter ----------
 function stopLive() { eventSource?.close(); eventSource = null; socket?.close(); socket = null; }
-function dispatchEvent(event) {
+function ensureEventState() {
   if (!eventState) {
     const agents = {};
-    (window.Clan3DEngine?.agents || []).forEach(a => { agents[a.id] = { id: a.id, name: a.agentName || a.project, credits: a.credits }; });
+    (window.Clan3DEngine?.agents || []).forEach(a => {
+      agents[a.id] = { id: a.id, name: a.agentName || a.project, project: a.project, credits: a.credits };
+    });
     eventState = { agents, feed: [] };
   }
+  return eventState;
+}
+let liveBootResolve = null;
+function dispatchEvent(event) {
+  if (event?.type === "snapshot") {
+    eventState = { agents: {}, feed: event.feed || [] };
+    (event.agents || []).forEach(a => { eventState.agents[a.id] = a; });
+    if (liveBootResolve) { const r = liveBootResolve; liveBootResolve = null; r(); }
+    else if (currentMode === "live" || currentMode === "demo-workflow") syncLiveAgents();
+    return;
+  }
+  ensureEventState();
   const { state: next, error } = applyEvent(eventState, event);
   if (error) { console.warn("Clan3D event rejected:", error, event); return; }
   eventState = next;
+  if (currentMode === "live" || currentMode === "demo-workflow") { syncLiveAgents(event); return; }
   const a = next.agents[event.agentId];
   if (!a || event.type === "feed.message") return;
   window.Clan3DEngine?.applyAgentUpdate(event.agentId, {
-    task: a.task, state: a.status,
+    task: a.task, state: a.status === "needs_permission" ? "permission" : a.status,
     activity: engineActivityFor(a.activity),
     credits: event.type === "credits.used" ? event.credits : null,
     permissionRequest: a.activity === "needs_permission" ? a.task : "",
+    offline: event.type === "agent.offline",
+    label: a.tool ? `${a.name} · ${a.tool}` : a.task?.slice(0, 42),
+  });
+}
+// Live mode: allocation decides rooms/desks; new projects build rooms,
+// new agents take team desks, overflow is listed in the activity note.
+function syncLiveAgents(lastEvent) {
+  const cfg = liveOfficeConfig(eventState, { demo: currentMode === "demo-workflow" });
+  const engine = window.Clan3DEngine;
+  if (!engine) return;
+  const wanted = new Map(cfg.agents.map(u => [u.id, u]));
+  const newlyAdded = new Set();
+  for (const unit of cfg.agents) {
+    if (!engine.agents.some(a => a.id === unit.id)) { engine.addAgent(unit); newlyAdded.add(unit.id); }
+  }
+  for (const a of [...engine.agents]) {
+    if (!wanted.has(a.id) && eventState.agents[a.id]?.status === "offline")
+      engine.applyAgentUpdate(a.id, { offline: true });
+  }
+  if (lastEvent?.agentId && wanted.has(lastEvent.agentId) && !newlyAdded.has(lastEvent.agentId)) {
+    const a = eventState.agents[lastEvent.agentId];
+    engine.applyAgentUpdate(lastEvent.agentId, {
+      task: a.task,
+      state: a.status === "needs_permission" ? "permission" : a.status,
+      activity: engineActivityFor(a.activity),
+      credits: lastEvent.type === "credits.used" ? lastEvent.credits : null,
+      permissionRequest: a.permissionRequest || "",
+      offline: lastEvent.type === "agent.offline",
+      label: a.tool ? `${a.name} · ${a.tool}` : (a.task || a.name)?.slice(0, 42),
+    });
+  }
+  const badge = document.getElementById("conceptBadge");
+  if (badge) badge.textContent = cfg.badge;
+  const statusEl = document.querySelector("#statusLine span:last-child");
+  if (statusEl) statusEl.textContent = cfg.statusLine;
+  const note = document.getElementById("activityNote");
+  if (note) note.textContent = cfg.activityNote;
+  const alloc = cfg.allocation;
+  if (alloc?.permissionQueue.length)
+    toast(`Permission queue: ${alloc.permissionQueue.length} waiting — ${alloc.permissionQueue[0].name}: ${alloc.permissionQueue[0].request}`);
+}
+async function startLive(url) {
+  currentMode = "live";
+  clanState = null; ownerState = null;
+  $("#clanFilesBtn").hidden = true; $("#clanScanBtn").hidden = true;
+  $("#clanReposBtn").hidden = true; $("#clanOwnerBtn").hidden = true;
+  eventState = { agents: {}, feed: [] };
+  connectEvents(url);
+  // Wait briefly for the server snapshot so rooms boot from real state;
+  // agents arriving later are added dynamically either way.
+  await Promise.race([
+    new Promise(r => { liveBootResolve = r; }),
+    new Promise(r => setTimeout(r, 2200)),
+  ]);
+  liveBootResolve = null;
+  await bootOffice(liveOfficeConfig(eventState));
+  syncLiveAgents();
+  toast(Object.keys(eventState.agents).length
+    ? "Live workflow connected — rooms are your projects"
+    : "Live workflow connected — waiting for agents (start Claude Code)");
+}
+// Simulated Claude-style workflow (labelled DEMO): same reducer,
+// allocation, seats and permission queue as the real thing.
+function startWorkflowDemo() {
+  currentMode = "demo-workflow";
+  clanState = null; ownerState = null;
+  $("#clanFilesBtn").hidden = true; $("#clanScanBtn").hidden = true;
+  $("#clanReposBtn").hidden = true; $("#clanOwnerBtn").hidden = true;
+  eventState = { agents: {}, feed: [] };
+  bootOffice(liveOfficeConfig(eventState, { demo: true })).then(() => {
+    const ev = (type, agentId, extra = {}) =>
+      dispatchEvent({ type, agentId, provider: "claude-code (demo)", ...extra });
+    const script = [
+      [400, () => ev("agent.started", "demo-claude-shop", { name: "Claude", project: "shop-api", task: "Fix checkout totals (demo)" })],
+      [1600, () => ev("agent.started", "demo-claude-mobile", { name: "Claude", project: "mobile-app", task: "Build offline sync (demo)" })],
+      [2800, () => ev("agent.started", "demo-claude-docs", { name: "Claude", project: "docs-site", task: "Rewrite setup guide (demo)" })],
+      [4200, () => ev("activity.changed", "demo-claude-shop", { activity: "research", tool: "WebSearch", task: "WebSearch: payment webhook retries (demo)" })],
+      [6500, () => ev("agent.started", "demo-sub-tests", { name: "Subagent · tests", project: "shop-api", parentId: "demo-claude-shop", task: "Write checkout tests (demo)" })],
+      [9000, () => ev("activity.changed", "demo-claude-shop", { activity: "working", tool: "Edit", task: "Edit: src/checkout.ts (demo)" })],
+      [11500, () => ev("permission.requested", "demo-claude-mobile", { task: "Allow Bash: npm run deploy? (demo)", permissionRequest: "Allow Bash: npm run deploy? (demo)" })],
+      [14000, () => ev("permission.requested", "demo-claude-docs", { task: "Allow Write: docs/setup.md? (demo)", permissionRequest: "Allow Write: docs/setup.md? (demo)" })],
+      [17500, () => ev("agent.done", "demo-sub-tests", { task: "Tests written (demo)" })],
+      [19500, () => ev("agent.done", "demo-claude-shop", { task: "Checkout fixed (demo)" })],
+      [21500, () => ev("agent.done", "demo-claude-docs", { task: "Guide rewritten (demo)" })],
+      [23500, () => ev("agent.quiet", "demo-claude-mobile", {})],
+    ];
+    script.forEach(([ms, fn]) => setTimeout(fn, ms));
+    toast("Simulated Claude workflow (demo) — projects, subagent, permission queue, rest seats");
   });
 }
 function connectEvents(url) {
@@ -457,6 +579,15 @@ function showHelp() {
          <a id="bookmarklet" href="${esc(bmCode)}" draggable="true">Open in Clan3D</a>
          <button id="copyBookmarklet" type="button" class="mini">Copy bookmarklet code</button></p>
     </div>
+    <div class="swapBox">
+      <p><strong>Live agent workflow</strong> — your running Claude Code /
+         provider agents across projects, one room per project:
+         <code>?live=http://localhost:8787/events</code> after starting
+         <code>node server/server.js</code> and installing hooks
+         (<code>node adapters/claude-code/install.mjs</code>).
+         Guide: <code>docs/AGENT-WORKFLOW.md</code> in the repo.
+         Simulated preview: <code>?demo=workflow</code>.</p>
+    </div>
     <p class="hint">The root link reopens the last owner/repo you opened.
        Use <strong>Search</strong> to switch, <strong>Demo</strong> for the
        sample clan. Add a <code>.clan3d.json</code> to name your own agents,
@@ -503,6 +634,13 @@ $("#clanHelpBtn").onclick = showHelp;
 $("#clanDemoBtn").onclick = goDemo;
 
 const params = new URLSearchParams(location.search);
+const liveUrl = params.get("live") || params.get("events");
+if (params.get("demo") === "workflow") {
+  startWorkflowDemo();
+} else if (liveUrl) {
+  localStorage.setItem("clan3d.eventsUrl", liveUrl);
+  startLive(liveUrl);
+} else {
 const entry = resolveEntry({
   route: bootRoute,
   stored: storedSelection(),
@@ -517,5 +655,7 @@ if (entry.kind === "route") {
   }
   startDemo();              // root with nothing stored: demo office, directly
 }
-const eventsUrl = params.get("events") || localStorage.getItem("clan3d.eventsUrl");
-if (eventsUrl) setTimeout(() => connectEvents(eventsUrl), 1500);
+const storedEvents = localStorage.getItem("clan3d.eventsUrl");
+if (storedEvents && currentMode === "demo")
+  setTimeout(() => connectEvents(storedEvents), 1500);
+}

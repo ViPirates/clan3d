@@ -2,6 +2,7 @@
 // Every company/owner/assistant/room/agent/task/credit rendered here comes
 // from the CFG object passed to startOffice() (see src/office-config.js).
 // No personal names, projects, private tasks or credit numbers are baked in.
+import { createSeatAllocator } from './seats.js';
 const THREE = window.THREE;
 export function startOffice(CFG) {
   'use strict';
@@ -21,8 +22,11 @@ export function startOffice(CFG) {
   function exactCredits(n) { return n == null ? '\u2014' : n.toLocaleString('en-US'); }
   var SLOTS = [{ side: -1, cx: -9.5 }, { side: -1, cx: -0.5 }, { side: -1, cx: 8.5 },
                { side: -1, cx: 17.5 }, { side: 1, cx: -9.5 }, { side: 1, cx: -0.5 }];
-  var AGENTS = CFG.agents.slice(0, 6).map(function (a, i) {
-    return Object.assign({}, a, SLOTS[i]);
+  /* One room per project slot; several agents may share a room at
+     separate desks (deskIndex 0 = main desk, 1/2 = team desks). */
+  var AGENTS = CFG.agents.slice(0, 18).map(function (a, i) {
+    var slot = a.roomSlot != null ? a.roomSlot : Math.min(i, 5);
+    return Object.assign({}, a, SLOTS[slot], { roomSlot: slot, deskIndex: a.deskIndex || 0 });
   });
   var OWNER_OFFICE = { cx: 17.5, side: 1, accent: '#b8860b', accentHex: 0xb8860b };
   var LOUNGE = { cx: 8.5, side: 1 };
@@ -34,25 +38,34 @@ export function startOffice(CFG) {
     });
     return { working: w, quiet: q, permission: p, total: AGENTS.length };
   }
+  function permWalkFor(a) {
+    var found = null;
+    permissionWalks.forEach(function (pw) { if (pw.agent === a) found = pw; });
+    return found;
+  }
   function stateDotColor(a) {
-    if (permissionWalk && permissionWalk.agent === a) return '#f5b93f';
+    if (permWalkFor(a)) return '#f5b93f';
     if (a.state === 'working') return '#2ee06f';
     if (a.state === 'permission') return '#f5b93f';
     if (a.state === 'done') return '#60a5fa';
     return '#94a3b8';
   }
   function stateLabel(a) {
-    if (permissionWalk && permissionWalk.agent === a) {
-      if (permissionWalk.phase === 'waiting') return 'Demo: at ' + OWNER.name + '\u2019s desk';
-      if (permissionWalk.phase === 'returning' || permissionWalk.phase === 'sitting') return 'Demo: walking back';
-      return 'Demo: walking to ' + OWNER.name;
+    var pw0 = permWalkFor(a);
+    if (pw0) {
+      var tag = pw0.demo ? 'Demo: ' : '';
+      if (pw0.phase === 'waiting') return tag + 'At ' + OWNER.name + '\u2019s desk';
+      if (pw0.phase === 'returning' || pw0.phase === 'sitting') return tag + 'Walking back';
+      return tag + 'Walking to ' + OWNER.name;
     }
     if (a.state === 'working') return 'Working';
     if (a.state === 'permission') return 'Needs permission';
     if (a.state === 'done') return 'Done';
     return 'Quiet';
   }
-  var permissionWalk = null;
+  var permissionWalk = null; /* first entry of permissionWalks (UI) */
+  var permissionWalks = [];
+  var seatAlloc = createSeatAllocator(); /* reserved seats, no overlap */
   var pageStart = Date.now();
   function runtimeSec(a) { return a.startMin * 60 + Math.floor((Date.now() - pageStart) / 1000); }
   function fmtRuntime(a) {
@@ -733,7 +746,7 @@ export function startOffice(CFG) {
     }
     return g;
   }
-  var CAMERA_NAMES = AGENTS.map(function (a) { return a.project; }).concat([OWNER_OFFICE_LABEL, 'Rest Room',
+  var CAMERA_NAMES = AGENTS.filter(function (a) { return !a.deskIndex; }).map(function (a) { return a.project; }).concat([OWNER_OFFICE_LABEL, 'Rest Room',
     'Canteen', 'Research Room', 'Lobby', 'Hallway']);
   var bigScreenCanvas = document.createElement('canvas');
   bigScreenCanvas.width = 1280; bigScreenCanvas.height = 720;
@@ -748,8 +761,8 @@ export function startOffice(CFG) {
     ctx.fillText(CFG.showCredits ? 'Tokens \u00b7 as of ' + CREDITS_AS_OF : 'No credits recorded for this office', x0 + 26, 92);
     var rows = AGENTS.slice().sort(function (a, b) {
       return (b.credits || -1) - (a.credits || -1);
-    });
-    var max = rows[0].credits;
+    }).slice(0, 6);
+    var max = rows.length ? rows[0].credits : null;
     rows.forEach(function (a, i) {
       var y = 138 + i * 82;
       ctx.fillStyle = a.accent;
@@ -764,7 +777,7 @@ export function startOffice(CFG) {
       ctx.fillRect(x0 + 26, y + 14, 340, 13);
       if (a.credits != null) {
         ctx.fillStyle = a.accent;
-        ctx.fillRect(x0 + 26, y + 14, Math.max(10, 340 * a.credits / max), 13);
+        ctx.fillRect(x0 + 26, y + 14, Math.max(10, 340 * a.credits / (max || 1)), 13);
       }
     });
     ctx.strokeStyle = 'rgba(255,255,255,0.2)'; ctx.lineWidth = 2;
@@ -955,10 +968,11 @@ export function startOffice(CFG) {
       ctx.fillStyle = '#ffffff'; ctx.textBaseline = 'middle';
       var labelSize = 74;
       ctx.font = '800 ' + labelSize + 'px Arial';
-      while (ctx.measureText(a.project).width > w - 128 && labelSize > 36) {
+      var labelText = a.label || a.project;
+      while (ctx.measureText(labelText).width > w - 128 && labelSize > 36) {
         labelSize -= 4; ctx.font = '800 ' + labelSize + 'px Arial';
       }
-      ctx.fillText(a.project, 92, h / 2 + 2);
+      ctx.fillText(labelText, 92, h / 2 + 2);
     });
     var sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: labelTex, transparent: true, depthWrite: false }));
     sprite.scale.set(1.85, 0.435, 1); sprite.position.set(0, 1.98, 0); sprite.renderOrder = 21;
@@ -1020,7 +1034,7 @@ export function startOffice(CFG) {
     animatedAgents.push({
       agent: a, group: g, chair: chair, body: bodyG, head: headG, arms: arms, legs: legs,
       seed: a.cx * 1.7 + a.side, label: sprite, bubble: bubble, permBubble: permBubble,
-      mode: 'seated', stand: 0, walkPhase: 0, homeLocal: { x: x, z: z }, eyes: eyes,
+      mode: 'seated', stand: 0, walkPhase: 0, homeLocal: { x: x, z: z }, eyes: eyes, atHome: true,
       greetBubble: greetBubble, greetUntil: 0, greetCooldownUntil: 0, greeting: a.greeting || ''
     });
     return g;
@@ -1099,9 +1113,12 @@ export function startOffice(CFG) {
     var shade = cyl(g, 0.07, 0.13, 0.18, mat(a.accentHex, 0.5), -1.62, 1.32, -2.3); shade.rotation.z = 0.45;
     buildAgent(a, g, 0, -3.55);
     roomCollider(a, 0, -3.55, 0.95, 0.95);
-    /* visitor chairs */
-    officeChair(g, -1.45, -1.15, Math.PI + 0.22, 0x4b5563);
-    officeChair(g, 1.45, -1.15, Math.PI - 0.22, 0x4b5563);
+    /* visitor chairs (skipped where a team-desk agent sits instead) */
+    var roomMates = AGENTS.filter(function (x) { return x.roomSlot === a.roomSlot; });
+    if (!roomMates.some(function (x) { return x.deskIndex === 1; }))
+      officeChair(g, -1.45, -1.15, Math.PI + 0.22, 0x4b5563);
+    if (!roomMates.some(function (x) { return x.deskIndex === 2; }))
+      officeChair(g, 1.45, -1.15, Math.PI - 0.22, 0x4b5563);
     roomCollider(a, -1.45, -1.15, 0.7, 0.7); roomCollider(a, 1.45, -1.15, 0.7, 0.7);
     /* side desk (empty) along west wall */
     desk(g, -3.85, 0.4, Math.PI / 2, 2.4); roomCollider(a, -3.85, 0.4, 1.0, 2.5);
@@ -1166,8 +1183,29 @@ export function startOffice(CFG) {
     /* floating room sign for Top View, near the door so it never covers the agent */
     cameraUnit(g, 3.95, 2.55, 4.35, Math.atan2(-3.95, -7.55), 'CAM \u00b7 ' + a.project);
     roomTopSign(g, a.project, stateLabel(a), a.accent, -2.35, 2.55, 3.55, a.id);
+    return g;
   }
-  AGENTS.forEach(buildRoom);
+  var roomGroups = {};
+  AGENTS.filter(function (a) { return !a.deskIndex; }).forEach(function (a) {
+    roomGroups[a.roomSlot] = buildRoom(a);
+  });
+  /* Team desks: extra agents in the same project room, each at their own
+     desk beside the main agent (subagents sit beside their parent). */
+  var TEAM_DESKS = [{ x: -1.45, z: -1.15 }, { x: 1.45, z: -1.15 }];
+  function buildTeamAgent(a) {
+    var g = roomGroups[a.roomSlot];
+    if (!g) return null;
+    var spot = TEAM_DESKS[a.deskIndex - 1] || TEAM_DESKS[0];
+    rbox(g, 1.35, 0.07, 0.72, 0.02, mat(OAK, 0.55), spot.x, 0.74, spot.z + 0.68);
+    box(g, 1.15, 0.68, 0.06, mat(CHARCOAL, 0.6), spot.x, 0.37, spot.z + 0.95);
+    laptop(g, spot.x, 0.775, spot.z + 0.62, Math.PI, a.accent, a.project,
+      a.state !== 'working', a.theme || 'code');
+    keyboard(g, spot.x, 0.775, spot.z + 0.42, 0);
+    buildAgent(a, g, spot.x, spot.z);
+    roomCollider(a, spot.x, spot.z + 0.68, 1.45, 0.85);
+    return g;
+  }
+  AGENTS.filter(function (a) { return a.deskIndex > 0; }).forEach(buildTeamAgent);
 
   function localCollider(cx, side, lx, lz, w, d) {
     var rot = side > 0;
@@ -1361,6 +1399,9 @@ export function startOffice(CFG) {
     sph(g, 0.13, mat(0xfde68a, 0.9), 0.28, 0.58, -2.62).scale.set(1, 0.45, 1);
     cyl(g, 0.045, 0.04, 0.14, mat(0xdc2626, 0.5), 0.58, 0.55, -2.42); /* drink can */
     box(g, 0.3, 0.04, 0.22, mat(0x1d4ed8, 0.7), -0.05, 0.5, -2.78).rotation.y = -0.25; /* game case */
+    /* second sofa behind the gaming sofa, facing the TV (watching row) */
+    sofa(g, 0, 1.15, Math.PI, 0x51606f, 3.0);
+    localCollider(cx, 1, 0, 1.15, 3.2, 1.1);
     /* beanbags flanking the setup, angled toward the TV, clear spacing */
     [[-2.65, -2.1, 0x7fb069], [2.65, -2.1, 0xe0a458]].forEach(function (b) {
       var bean = sph(g, 0.52, mat(b[2], 0.95), b[0], 0.3, b[1]);
@@ -2825,16 +2866,17 @@ export function startOffice(CFG) {
     buildFeed();
     buildRoomsList();
     refreshDetailStatus();
-    if (!permissionWalk) {
+    var waitingPw = permissionWalks.filter(function (pw) { return pw.phase === 'waiting'; });
+    if (!permissionWalks.length) {
       previewBtn.disabled = false;
       previewBtn.className = '';
       previewBtn.textContent = 'Permission walk (demo)';
-    } else if (permissionWalk.phase === 'waiting') {
+    } else if (waitingPw.length) {
       previewBtn.disabled = false;
       previewBtn.className = 'approve';
-      previewBtn.textContent = permissionWalk.demo
-        ? 'Approve (demo) \u2014 send ' + permissionWalk.agent.project + ' back'
-        : 'Approve \u2014 send ' + permissionWalk.agent.project + ' back';
+      previewBtn.textContent = (waitingPw[0].demo ? 'Approve (demo) \u2014 send ' : 'Approve \u2014 send ') +
+        waitingPw[0].agent.project + ' back' +
+        (permissionWalks.length > 1 ? ' (' + permissionWalks.length + ' in queue)' : '');
     } else {
       previewBtn.disabled = true;
       previewBtn.className = '';
@@ -2850,8 +2892,8 @@ export function startOffice(CFG) {
     if (viewMode === 'top' && topFitted) resetTopView(true);
   });
   previewBtn.addEventListener('click', function () {
-    if (permissionWalk && permissionWalk.phase === 'waiting') approvePermission();
-    else if (!permissionWalk) startPermissionPreview();
+    if (permissionWalks.some(function (pw) { return pw.phase === 'waiting'; })) approvePermission();
+    else if (!permissionWalks.length) startPermissionPreview();
   });
 
   /* View toggle */
@@ -3068,7 +3110,8 @@ export function startOffice(CFG) {
     scene.updateMatrixWorld(true);
     var box3 = new THREE.Box3();
     scene.traverse(function (o) {
-      if (!o.isMesh) return;
+      if (!o.isMesh || o.userData.topCollected) return;
+      o.userData.topCollected = true;
       var dyn = false, n = o;
       while (n) { if (n.userData && n.userData.dynamic) { dyn = true; break; } n = n.parent; }
       if (dyn) return;
@@ -3160,44 +3203,72 @@ export function startOffice(CFG) {
     while (diff < -Math.PI) diff += Math.PI * 2;
     setAgentYawWorld(an, cur + diff * Math.min(1, dt * 7));
   }
-  function permissionPath(a) {
-    var home = { x: a.cx, z: a.side * 10.55 };
+  function homeWorld(a) {
+    var an = agentAnimFor(a);
+    var lx = an ? an.homeLocal.x : 0, lz = an ? an.homeLocal.z : -3.55;
+    return a.side < 0 ? { x: a.cx + lx, z: -7 + lz } : { x: a.cx - lx, z: 7 - lz };
+  }
+  function deskExitPath(a) {
+    var home = homeWorld(a);
     var stepX = a.cx + (a.side < 0 ? 2.35 : -2.35);
-    return [
-      home,
-      { x: stepX, z: a.side * 10.55 },
-      { x: stepX, z: a.side * 4.7 },
-      { x: a.cx, z: a.side * 2.7 },
-      { x: a.cx, z: 0 },
-      { x: OWNER_OFFICE.cx, z: 0 },
-      { x: OWNER_OFFICE.cx, z: 2.7 },
-      { x: OWNER_OFFICE.cx, z: 8.0 }
-    ];
+    return [home, { x: stepX, z: home.z }, { x: stepX, z: a.side * 4.7 },
+            { x: a.cx, z: a.side * 2.7 }, { x: a.cx, z: 0 }];
+  }
+  var PERMISSION_SPOTS = [17.5, 15.9, 19.1, 14.6, 20.4];
+  function permissionPath(a, spotX) {
+    return deskExitPath(a).concat([
+      { x: OWNER_OFFICE.cx, z: 0 }, { x: OWNER_OFFICE.cx, z: 2.7 },
+      { x: spotX, z: 8.0 }]);
+  }
+  function syncPermissionWalk() {
+    permissionWalk = permissionWalks.length ? permissionWalks[0] : null;
   }
   function startPermissionWalk(a, demo) {
-    if (permissionWalk) return;
+    if (permWalkFor(a)) return;
     var an = agentAnimFor(a);
     if (!an) return;
-    an.mode = 'standing';
+    releaseSeat(a); /* freeing its seat may promote a waiting agent */
+    if (an.activityWalk) { /* cancel any activity walk */
+      var ix = activityWalks.indexOf(an.activityWalk);
+      if (ix >= 0) activityWalks.splice(ix, 1);
+      an.activityWalk = null;
+    }
+    var used = permissionWalks.map(function (pw) { return pw.spotX; });
+    var spotX = PERMISSION_SPOTS.filter(function (x) { return used.indexOf(x) < 0; })[0];
+    if (spotX == null) spotX = PERMISSION_SPOTS[permissionWalks.length % PERMISSION_SPOTS.length];
+    an.mode = 'standing'; an.atHome = false;
     an.permBubble.visible = true;
     an.permBubble.material.opacity = 1;
-    permissionWalk = { agent: a, an: an, demo: demo, phase: 'standing', path: permissionPath(a), idx: 1, wait: 0 };
+    var path = permissionPath(a, spotX);
+    /* If the agent is not at its desk, walk from where it actually is. */
+    var pos = agentWorldPos(an), home = homeWorld(a);
+    if (Math.hypot(pos.x - home.x, pos.z - home.z) > 0.4)
+      path = exitRoute(a).concat(path.slice(5));
+    permissionWalks.push({ agent: a, an: an, demo: demo, phase: 'standing',
+      path: path, returnPath: permissionPath(a, spotX).slice().reverse(),
+      idx: 1, wait: 0, spotX: spotX });
+    syncPermissionWalk();
     refreshActivityUI();
     showToast(demo
       ? 'Demo preview \u2014 ' + a.project + ' walks to ' + OWNER_OFFICE_LABEL + ' (not a real request)'
-      : a.project + ' needs your permission \u2014 walking to ' + OWNER_OFFICE_LABEL);
+      : a.project + ' needs your permission \u2014 walking to ' + OWNER_OFFICE_LABEL +
+        (permissionWalks.length > 1 ? ' (' + permissionWalks.length + ' in the permission queue)' : ''));
   }
   function startPermissionPreview() {
     var a = (currentAgent && currentAgent.state === 'working' && !agentAnimFor(currentAgent).activityWalk)
-      ? currentAgent : AGENTS[1];
+      ? currentAgent : AGENTS.filter(function (x) { return x.state === 'working'; })[0] || AGENTS[0];
+    if (!a) { showToast('No agents in this office yet'); return; }
     startPermissionWalk(a, true);
   }
-  function approvePermission() {
-    if (!permissionWalk || permissionWalk.phase !== 'waiting') return;
-    var pw = permissionWalk;
+  function approvePermission(agentId) {
+    var pw = null;
+    permissionWalks.forEach(function (x) {
+      if (!pw && x.phase === 'waiting' && (!agentId || x.agent.id === agentId)) pw = x;
+    });
+    if (!pw) return;
     pw.phase = 'returning';
     pw.an.mode = 'returning';
-    pw.path = permissionPath(pw.agent).reverse();
+    pw.path = pw.returnPath;
     pw.idx = 1;
     refreshActivityUI();
     showToast((pw.demo ? 'Approved (demo) \u2014 ' : 'Approved \u2014 ') + pw.agent.project + ' walks back to its desk');
@@ -3277,11 +3348,18 @@ export function startOffice(CFG) {
   }
   function startActivity(a, dest) {
     var an = agentAnimFor(a);
-    if (!an || an.activityWalk) return null;
+    if (!an) return null;
+    if (an.activityWalk) { /* new instruction replaces the old walk */
+      var ix = activityWalks.indexOf(an.activityWalk);
+      if (ix >= 0) activityWalks.splice(ix, 1);
+      an.activityWalk = null;
+    }
     an.activity = dest.activity;
+    an.hasController = !!dest.controller;
     an.mode = 'standing';
+    an.atHome = false;
     setActivityLabel(an, dest.label);
-    if (dest.activity === 'gaming' && !an.controller) {
+    if (dest.activity === 'gaming' && dest.controller && !an.controller) {
       var ctrl = new THREE.Group(); ctrl.position.set(0, 0.8, 0.5); ctrl.rotation.x = -0.32; an.group.add(ctrl);
       rbox(ctrl, 0.36, 0.08, 0.22, 0.03, mat(0xf8fafc, 0.4), 0, 0, 0);
       rbox(ctrl, 0.2, 0.05, 0.13, 0.02, mat(0x111827, 0.4), 0, 0.05, 0);
@@ -3289,7 +3367,7 @@ export function startOffice(CFG) {
       sph(ctrl, 0.03, mat(0x374151, 0.5), 0.08, 0.07, 0.02);
       an.controller = ctrl;
     }
-    if (an.controller) an.controller.visible = dest.activity === 'gaming';
+    if (an.controller) an.controller.visible = dest.activity === 'gaming' && !!dest.controller;
     var walk = { an: an, agent: a, dest: dest, phase: 'standing',
       path: dest.path, idx: 0, dwell: 0, onArrive: dest.onArrive || null };
     an.activityWalk = walk;
@@ -3303,59 +3381,124 @@ export function startOffice(CFG) {
         an.stand = Math.min(1, an.stand + dt / 0.7);
         if (an.stand >= 1) { w.phase = 'walking'; an.mode = 'walking'; }
       } else if (w.phase === 'walking') {
-        if (moveAlongPath(w, dt)) { w.phase = 'sitting'; an.mode = 'sitting'; }
+        if (moveAlongPath(w, dt)) {
+          if (w.dest.standing) { /* waiting spot: stay standing, queueing */
+            an.mode = 'waiting'; an.stand = 1;
+            activityWalks.splice(i, 1); an.activityWalk = null;
+            if (w.onArrive) w.onArrive();
+          } else { w.phase = 'sitting'; an.mode = 'sitting'; }
+        }
       } else if (w.phase === 'sitting') {
         turnAgentToward(an, w.dest.seatYaw, dt);
         an.stand = Math.max(0, an.stand - dt / 0.7);
         if (an.stand <= 0) {
           an.mode = 'seated';
+          if (w.dest.activity === 'desk') an.atHome = true;
           activityWalks.splice(i, 1);
           an.activityWalk = null;
           if (w.onArrive) w.onArrive();
         }
       }
     }
-    if (previewSeq && !previewSeq.walk) {
+    if (previewSeq && !previewSeq.busy) {
       previewSeq.timer -= dt;
       if (previewSeq.timer <= 0) nextPreviewLeg();
     }
   }
-  function deskPath(a) {
-    var stepX = a.cx + (a.side < 0 ? 2.35 : -2.35);
-    return [{ x: stepX, z: a.side * 10.55 }, { x: stepX, z: a.side * 4.7 },
-            { x: a.cx, z: a.side * 2.7 }, { x: a.cx, z: 0 }];
+  /* Route from wherever the agent is now back to the hallway. */
+  function exitRoute(a) {
+    var an = agentAnimFor(a);
+    if (!an) return [{ x: a.cx, z: 0 }];
+    var pos = agentWorldPos(an), home = homeWorld(a);
+    if (Math.hypot(pos.x - home.x, pos.z - home.z) < 0.4) return deskExitPath(a).slice(1);
+    if (an.activity === 'canteen') return [{ x: -18, z: -4.6 }, { x: -18, z: -1.4 }, { x: -18, z: 0 }];
+    if (an.activity === 'research') return [{ x: -15.6, z: 5.8 }, { x: -18, z: 5.2 }, { x: -18, z: 2.7 }, { x: -18, z: 0 }];
+    if (an.activity === 'meeting') return [{ x: -14.95, z: -1.1 }, { x: -18, z: 0 }];
+    if (pos.x < -14) return [{ x: -16.2, z: 1.8 }, { x: -14, z: 0 }];
+    var cxs = [-9.5, -0.5, 8.5, 17.5];
+    var doorX = cxs.reduce(function (best, cx) {
+      return Math.abs(cx - pos.x) < Math.abs(best - pos.x) ? cx : best;
+    }, cxs[0]);
+    return [{ x: doorX, z: pos.z > 0 ? 2.7 : -2.7 }, { x: doorX, z: 0 }];
   }
-  function activityPath(a, activity) {
-    var home = deskPath(a);
-    if (activity === 'research') return home.concat([
-      { x: -18, z: 0 }, { x: -18, z: 2.7 }, { x: -18, z: 5.2 },
-      { x: -15.6, z: 5.8 }, { x: -15.6, z: 8.85 }, { x: -16.8, z: 8.85 }]);
-    if (activity === 'gaming' || activity === 'rest') return home.concat([
-      { x: 8.5, z: 2.7 }, { x: 6.1, z: 4.8 }, { x: 6.1, z: 8.75 },
-      { x: 8.5, z: 8.75 }, { x: 8.5, z: 7.92 }]);
-    if (activity === 'meeting') return home.concat([
-      { x: -18, z: 0 }, { x: -14.95, z: -1.1 }, { x: -16.5, z: -1.95 }]);
-    if (activity === 'canteen') return home.concat([
-      { x: -18, z: 0 }, { x: -18, z: -1.4 }, { x: -18, z: -4.6 },
-      { x: -19.9, z: -5.6 }, { x: -19.9, z: -6.7 }, { x: -18.45, z: -6.7 }]);
-    return null;
+  function zoneEntry(zone, seat) {
+    var end = { x: seat.x, z: seat.z };
+    if (zone === 'gaming') {
+      if (seat.id.indexOf('rest-sofa2') === 0)
+        return [{ x: 8.5, z: 0 }, { x: 6.1, z: 2.7 }, { x: 6.1, z: 6.75 }, { x: seat.x, z: 6.75 }, end];
+      return [{ x: 8.5, z: 0 }, { x: 6.1, z: 2.7 }, { x: 6.1, z: 8.75 }, { x: seat.x, z: 8.75 }, end];
+    }
+    if (zone === 'canteen') {
+      var behind = { x: seat.x - Math.sin(seat.yaw) * 1.05, z: seat.z - Math.cos(seat.yaw) * 1.05 };
+      return [{ x: -18, z: 0 }, { x: -18, z: -1.4 }, { x: -18, z: -4.6 }, behind, end];
+    }
+    if (zone === 'research')
+      return [{ x: -18, z: 0 }, { x: -18, z: 2.7 }, { x: -18, z: 5.2 },
+              { x: -15.6, z: 5.8 }, { x: -15.6, z: seat.z }, end];
+    if (zone === 'meeting')
+      return seat.z < -3
+        ? [{ x: -18, z: 0 }, { x: -14.95, z: -1.1 }, { x: -14.95, z: -3.55 }, end]
+        : [{ x: -18, z: 0 }, { x: -14.95, z: -1.1 }, end];
+    return [{ x: -14, z: 0 }, { x: -16.2, z: 1.8 }, { x: seat.x, z: 2.2 }, end]; /* lobby */
   }
-  function activitySeatYaw(activity) {
-    return activity === 'gaming' || activity === 'rest' ? 0
-      : activity === 'canteen' ? Math.PI / 2 : Math.PI;
+  var ZONE_LABEL = { gaming: 'Rest room', canteen: 'Canteen', research: 'Research room',
+                     meeting: 'Meeting room', lobby: 'Lobby sofa' };
+  function walkToSeat(a, seat, zone, label, onArrive) {
+    return startActivity(a, {
+      activity: zone === 'lobby' ? 'rest' : zone,
+      label: label, seatYaw: seat.yaw, controller: !!seat.controller,
+      path: exitRoute(a).concat(zoneEntry(zone, seat)), onArrive: onArrive });
   }
-  function goActivity(a, activity, label) {
-    var path = activityPath(a, activity);
-    if (!path) return null;
-    return startActivity(a, { activity: activity, label: label,
-      seatYaw: activitySeatYaw(activity), path: path });
+  function handlePromotions(promotions) {
+    (promotions || []).forEach(function (pr) {
+      var pa = null;
+      AGENTS.forEach(function (x) { if (x.id === pr.agentId) pa = x; });
+      if (pa) walkToSeat(pa, pr.seat, pr.zone,
+        'Seat free \u2014 ' + (ZONE_LABEL[pr.zone] || pr.zone));
+    });
   }
-  function returnToDesk(a, label) {
-    var stepX = a.cx + (a.side < 0 ? 2.35 : -2.35);
+  function releaseSeat(a) {
+    var r = seatAlloc.release(a.id);
+    handlePromotions(r.promotions);
+    return r;
+  }
+  /* Reserve-before-walk: beside each other, overflow zones in order
+     (rest, then canteen, research/learning, lobby, waiting queue). */
+  function goActivity(a, activity, label, onArrive) {
+    var res = seatAlloc.reserve(a.id, activity);
+    if (res) handlePromotions(res.promotions);
+    if (!res) {
+      showToast('Every seat and waiting spot is full \u2014 ' + a.project + ' stays at its desk');
+      if (onArrive) onArrive();
+      return null;
+    }
+    if (res.kind === 'waiting') {
+      return startActivity(a, { activity: activity, standing: true,
+        label: 'Waiting for a free seat (#' + res.queuePosition + ')',
+        seatYaw: res.spot.yaw,
+        path: exitRoute(a).concat([{ x: 9.7, z: 2.7 }, { x: res.spot.x, z: res.spot.z }]),
+        onArrive: onArrive });
+    }
+    var text = label;
+    if (res.overflowed) text += ' \u00b7 ' + ZONE_LABEL[res.zone] + ' (overflow)';
+    if (res.zone === 'gaming' && !res.seat.controller) text += ' \u00b7 watching';
+    return walkToSeat(a, res.seat, res.zone, text, onArrive);
+  }
+  function returnToDesk(a, label, onArrive) {
+    var an = agentAnimFor(a);
+    releaseSeat(a);
+    if (!an) return null;
+    var pos = agentWorldPos(an), home = homeWorld(a);
+    if (an.atHome && Math.hypot(pos.x - home.x, pos.z - home.z) < 0.4 && !an.activityWalk) {
+      setActivityLabel(an, label || a.project);
+      an.activity = 'desk';
+      if (onArrive) onArrive();
+      return null;
+    }
+    var back = deskExitPath(a).slice().reverse();
     return startActivity(a, { activity: 'desk', label: label || a.project,
       seatYaw: a.side < 0 ? 0 : Math.PI,
-      path: [{ x: a.cx, z: 0 }, { x: a.cx, z: a.side * 2.7 },
-             { x: stepX, z: a.side * 4.7 }, { x: stepX, z: a.side * 10.55 }] });
+      path: exitRoute(a).concat(back.slice(1)), onArrive: onArrive });
   }
   function startConfigActivities() {
     AGENTS.forEach(function (a) {
@@ -3366,11 +3509,11 @@ export function startOffice(CFG) {
       else if (a.activity === 'canteen') goActivity(a, 'canteen', 'Canteen break');
     });
   }
-  /* labelled demo cycle: an agent visits research/meeting/canteen/rest */
+  /* Labelled demo cycle through the shared rooms (seat-reserved). */
   var previewSeq = null;
   function nextPreviewLeg() {
     if (!previewSeq) return;
-    var previewAgent = AGENTS[AGENTS.length - 1];
+    var previewAgent = previewSeq.agent;
     var legs = previewSeq.legs;
     if (previewSeq.i >= legs.length) {
       previewSeq = null;
@@ -3378,93 +3521,82 @@ export function startOffice(CFG) {
       return;
     }
     var leg = legs[previewSeq.i++];
-    previewSeq.walk = startActivity(previewAgent, {
-      activity: leg.activity, label: leg.label + ' (demo)', seatYaw: leg.seatYaw, path: leg.path,
-      onArrive: function () {
-        if (previewSeq) { previewSeq.walk = null; previewSeq.timer = 4.5; }
-        if (leg.activity === 'meeting') {
-          var assistantAn = null;
-          animatedAgents.forEach(function (x) { if (x.agent.id === 'assistant') assistantAn = x; });
-          if (assistantAn && !assistantAn.activityWalk) {
-            startActivity(assistantAn.agent, { activity: 'meeting', label: 'In meeting (demo)', seatYaw: 0,
-              path: [{ x: 16.25, z: 3.55 }, { x: 17.5, z: 2.7 }, { x: 17.5, z: 0 },
-                     { x: -14, z: 0 }, { x: -14.95, z: -1.1 }, { x: -15.8, z: -3.55 },
-                     { x: -16.5, z: -3.55 }],
-              onArrive: function () {
-                setTimeout(function () {
-                  if (!assistantAn.activityWalk) startActivity(assistantAn.agent, {
-                    activity: 'desk', label: ASSISTANT.name + ' \u00b7 Assistant', seatYaw: Math.PI,
-                    path: [{ x: -15.8, z: -3.55 }, { x: -14.95, z: -1.1 }, { x: -14, z: 0 },
-                           { x: 17.5, z: 0 }, { x: 17.5, z: 2.7 }, { x: 16.25, z: 3.55 },
-                           { x: 14.45, z: 4.28 }] });
-                }, 6000);
-              } });
-          }
+    previewSeq.busy = true;
+    var arrived = function () {
+      if (previewSeq) { previewSeq.busy = false; previewSeq.timer = 4.5; }
+    };
+    if (leg.activity === 'desk') returnToDesk(previewAgent, 'Back to desk (demo)', arrived);
+    else goActivity(previewAgent, leg.activity, leg.label + ' (demo)', arrived);
+    if (leg.activity === 'meeting') {
+      var assistantAn = null;
+      animatedAgents.forEach(function (x) { if (x.agent.id === 'assistant') assistantAn = x; });
+      if (assistantAn && !assistantAn.activityWalk) {
+        var res = seatAlloc.reserve('assistant', 'meeting');
+        if (res && res.kind === 'seat') {
+          walkToSeat(assistantAn.agent, res.seat, res.zone, 'In meeting (demo)');
+          setTimeout(function () {
+            releaseSeat(assistantAn.agent);
+            if (!assistantAn.activityWalk) startActivity(assistantAn.agent, {
+              activity: 'desk', label: ASSISTANT.name + ' \u00b7 Assistant', seatYaw: Math.PI,
+              path: exitRoute(assistantAn.agent).concat(
+                [{ x: 17.5, z: 0 }, { x: 17.5, z: 2.7 }, { x: 16.25, z: 3.55 }, { x: 14.45, z: 4.28 }]) });
+          }, 9000);
         }
-      } });
+      }
+    }
     showToast('Demo preview \u2014 ' + previewAgent.project + ': ' + leg.label);
   }
   function startPreviewActions() {
     if (previewSeq) return;
     var previewAgent = AGENTS[AGENTS.length - 1];
-    var home = deskPath(previewAgent);
-    var back = home.slice().reverse().concat([{ x: previewAgent.cx, z: 10.55 }]);
-    previewSeq = { i: 0, walk: null, timer: 0, legs: [
-      { activity: 'research', label: 'Researching', seatYaw: Math.PI,
-        path: home.concat([{ x: -18, z: 0 }, { x: -18, z: 2.7 }, { x: -18, z: 5.2 },
-          { x: -15.6, z: 5.8 }, { x: -15.6, z: 8.85 }, { x: -19.2, z: 8.85 }]) },
-      { activity: 'meeting', label: 'In meeting \u2014 review', seatYaw: Math.PI,
-        path: [{ x: -15.6, z: 8.85 }, { x: -15.6, z: 5.8 }, { x: -18, z: 5.2 },
-          { x: -18, z: 0 }, { x: -14.95, z: -1.1 }, { x: -16.5, z: -1.95 }] },
-      { activity: 'canteen', label: 'Canteen break', seatYaw: Math.PI / 2,
-        path: [{ x: -14.95, z: -1.1 }, { x: -18, z: -1.4 }, { x: -18, z: -4.6 },
-          { x: -19.9, z: -5.6 }, { x: -19.9, z: -6.7 }, { x: -18.45, z: -6.7 }] },
-      { activity: 'gaming', label: 'Rest room gaming', seatYaw: 0,
-        path: [{ x: -19.9, z: -6.7 }, { x: -19.9, z: -5.6 }, { x: -18, z: -4.6 },
-          { x: -18, z: 0 }, { x: 6.1, z: 0 }, { x: 6.1, z: 8.75 },
-          { x: 9.55, z: 8.75 }, { x: 9.55, z: 7.92 }] },
-      { activity: 'desk', label: 'Back to desk', seatYaw: Math.PI,
-        path: [{ x: 9.55, z: 8.75 }, { x: 6.1, z: 8.75 }, { x: 6.1, z: 4.8 },
-          { x: 6.1, z: 0 }].concat(back) }
+    if (!previewAgent) { showToast('No agents in this office yet'); return; }
+    previewSeq = { i: 0, busy: false, timer: 0, agent: previewAgent, legs: [
+      { activity: 'research', label: 'Researching' },
+      { activity: 'meeting', label: 'In meeting \u2014 review' },
+      { activity: 'canteen', label: 'Canteen break' },
+      { activity: 'gaming', label: 'Rest room gaming' },
+      { activity: 'desk', label: 'Back to desk' }
     ] };
     nextPreviewLeg();
   }
   document.getElementById('previewActionsBtn').addEventListener('click', startPreviewActions);
 
   function updatePermissionWalk(dt) {
-    if (!permissionWalk) return;
-    var pw = permissionWalk, an = pw.an;
-    if (pw.phase === 'standing') {
-      an.stand = Math.min(1, an.stand + dt / 0.7);
-      if (an.stand >= 1) { pw.phase = 'walking'; an.mode = 'walking'; refreshActivityUI(); }
-    } else if (pw.phase === 'walking') {
-      if (moveAlongPath(pw, dt)) {
-        pw.phase = 'waiting'; an.mode = 'waiting'; pw.wait = 0;
-        refreshActivityUI();
-        showToast(pw.demo
-          ? 'Demo preview \u2014 ' + pw.agent.project + ' waits at ' + OWNER.name + '\u2019s desk (not a real request)'
-          : pw.agent.project + ' is waiting at ' + OWNER.name + '\u2019s desk: ' + (pw.agent.permissionRequest || 'decision needed'));
+    permissionWalks.slice().forEach(function (pw) {
+      var an = pw.an;
+      if (pw.phase === 'standing') {
+        an.stand = Math.min(1, an.stand + dt / 0.7);
+        if (an.stand >= 1) { pw.phase = 'walking'; an.mode = 'walking'; refreshActivityUI(); }
+      } else if (pw.phase === 'walking') {
+        if (moveAlongPath(pw, dt)) {
+          pw.phase = 'waiting'; an.mode = 'waiting'; pw.wait = 0;
+          refreshActivityUI();
+          showToast(pw.demo
+            ? 'Demo preview \u2014 ' + pw.agent.project + ' waits at ' + OWNER.name + '\u2019s desk (not a real request)'
+            : pw.agent.project + ' is waiting at ' + OWNER.name + '\u2019s desk: ' + (pw.agent.permissionRequest || 'decision needed'));
+        }
+      } else if (pw.phase === 'waiting') {
+        turnAgentToward(an, 0, dt); /* face the owner desk */
+        pw.wait += dt;
+        if (pw.demo && pw.wait > 8) approvePermission(pw.agent.id);
+      } else if (pw.phase === 'returning') {
+        if (moveAlongPath(pw, dt)) { pw.phase = 'sitting'; an.mode = 'sitting'; refreshActivityUI(); }
+      } else if (pw.phase === 'sitting') {
+        turnAgentToward(an, pw.agent.side < 0 ? 0 : Math.PI, dt);
+        an.stand = Math.max(0, an.stand - dt / 0.7);
+        if (an.stand <= 0) {
+          var a = pw.agent, wasDemo = pw.demo;
+          an.mode = 'seated'; an.atHome = true;
+          an.permBubble.visible = false;
+          an.permBubble.material.opacity = 0;
+          if (!wasDemo && a.state === 'permission') a.state = 'working';
+          permissionWalks.splice(permissionWalks.indexOf(pw), 1);
+          syncPermissionWalk();
+          refreshActivityUI();
+          showToast(a.project + (a.state === 'quiet' ? ' is back at its desk' : ' is back at its laptop, working'));
+        }
       }
-    } else if (pw.phase === 'waiting') {
-      turnAgentToward(an, 0, dt); /* face the owner desk */
-      pw.wait += dt;
-      if (pw.demo && pw.wait > 8) approvePermission();
-    } else if (pw.phase === 'returning') {
-      if (moveAlongPath(pw, dt)) { pw.phase = 'sitting'; an.mode = 'sitting'; refreshActivityUI(); }
-    } else if (pw.phase === 'sitting') {
-      turnAgentToward(an, pw.agent.side < 0 ? 0 : Math.PI, dt);
-      an.stand = Math.max(0, an.stand - dt / 0.7);
-      if (an.stand <= 0) {
-        var a = pw.agent, wasDemo = pw.demo;
-        an.mode = 'seated';
-        an.permBubble.visible = false;
-        an.permBubble.material.opacity = 0;
-        if (!wasDemo && a.state === 'permission') a.state = 'working';
-        permissionWalk = null;
-        refreshActivityUI();
-        showToast(a.project + (a.state === 'quiet' ? ' is back at its desk' : ' is back at its laptop, working'));
-      }
-    }
+    });
   }
   function updateAgents(dt, t) {
     animatedAgents.forEach(function (an) {
@@ -3512,7 +3644,7 @@ export function startOffice(CFG) {
           sx = Math.sin(an.walkPhase + arm.phase) * 0.5; ex = -0.42;
         } else if (stand > 0.05) {
           sx = -0.08; ex = -0.18;
-        } else if (an.activity === 'gaming' && an.mode === 'seated') {
+        } else if (an.activity === 'gaming' && an.hasController && an.mode === 'seated') {
           sx = -0.58 + Math.sin(t * 3.1 + arm.phase) * 0.05; ex = -0.95; /* holding controller */
         } else if (an.activity === 'meeting' && an.mode === 'seated') {
           sx = -0.72 + Math.sin(t * 2.3 + arm.phase + an.seed) * 0.28; ex = -0.62; /* talk gestures */
@@ -3542,7 +3674,7 @@ export function startOffice(CFG) {
         arm.fingers.forEach(function (finger) {
           finger.group.rotation.x = (behavior === 'typing' && an.mode === 'seated' && a.state === 'working')
             ? -0.55 + Math.sin(t * 13 + finger.phase + an.seed) * 0.38
-          : (an.activity === 'gaming' && an.mode === 'seated')
+          : (an.activity === 'gaming' && an.hasController && an.mode === 'seated')
             ? -0.6 + Math.sin(t * 9 + finger.phase) * 0.4 /* thumbs on controller */
             : -0.35;
         });
@@ -4041,28 +4173,95 @@ export function startOffice(CFG) {
   document.getElementById('camSub').textContent = CFG.company + ' \u00b7 ' + DATA_LABEL + ' \u00b7 Tap a camera';
 
   /* Live-update API for demo cycling / event adapters */
+  function findAgent(id) {
+    var found = null;
+    AGENTS.forEach(function (x) { if (x.id === id) found = x; });
+    return found;
+  }
   window.Clan3DEngine = {
     agents: AGENTS,
-    applyAgentUpdate: function (id, patch) {
-      var a = null;
-      AGENTS.forEach(function (x) { if (x.id === id) a = x; });
+    seats: seatAlloc,
+    permissionQueue: function () {
+      return permissionWalks.map(function (pw) {
+        return { agentId: pw.agent.id, project: pw.agent.project, phase: pw.phase,
+                 request: pw.agent.permissionRequest || pw.agent.task };
+      });
+    },
+    /* Dynamic multi-project agents: a new project builds its room, a new
+       agent in an existing project takes a free team desk beside its
+       parent. Allocation (rooms/desks/caps) is decided by the caller
+       (src/workflow.js); the engine renders exactly what it is given. */
+    addAgent: function (unit) {
+      var existing = findAgent(unit.id);
+      if (existing) return existing;
+      var slot = unit.roomSlot != null ? unit.roomSlot : 0;
+      var a = Object.assign({}, unit, SLOTS[slot],
+        { roomSlot: slot, deskIndex: unit.deskIndex || 0 });
+      AGENTS.push(a);
+      if (!a.deskIndex && !roomGroups[slot]) {
+        roomGroups[slot] = buildRoom(a);
+        CAMERA_NAMES = AGENTS.filter(function (x) { return !x.deskIndex; })
+          .map(function (x) { return x.project; })
+          .concat([OWNER_OFFICE_LABEL, 'Rest Room', 'Canteen', 'Research Room', 'Lobby', 'Hallway']);
+        drawBigScreenBase(); bigScreenTex.needsUpdate = true;
+      } else if (a.deskIndex > 0) {
+        buildTeamAgent(a);
+      }
+      collectTopMeshes();
+      applyTopBlend(topBlend);
+      refreshActivityUI();
+      if (a.activity && a.activity !== 'desk')
+        goActivity(a, a.activity, a.bubble || a.project);
+      if (a.state === 'permission') startPermissionWalk(a, false);
+      return a;
+    },
+    removeAgent: function (id) {
+      var a = findAgent(id);
       if (!a) return false;
+      releaseSeat(a);
+      var an = agentAnimFor(a);
+      if (an) {
+        if (an.group.parent) an.group.parent.remove(an.group);
+        if (an.chair && an.chair.parent) an.chair.parent.remove(an.chair);
+        animatedAgents.splice(animatedAgents.indexOf(an), 1);
+      }
+      AGENTS.splice(AGENTS.indexOf(a), 1);
+      refreshActivityUI();
+      return true;
+    },
+    applyAgentUpdate: function (id, patch) {
+      var a = findAgent(id);
+      if (!a) return false;
+      var an = agentAnimFor(a);
+      if (an && an.group) an.group.visible = true;
       if (patch.task != null) { a.task = patch.task; a.bubble = String(patch.task).slice(0, 42); }
       if (patch.credits != null) {
         a.credits = (a.credits || 0) + patch.credits;
-        CREDITS_TOTAL = AGENTS.reduce(function (s, x) { return s + (x.credits || 0); }, 0);
+        CREDITS_TOTAL = AGENTS.reduce(function (s2, x) { return s2 + (x.credits || 0); }, 0);
         CFG.showCredits = true;
         var el = document.getElementById('statusCredits');
         if (el) el.textContent = 'Credits ' + fmtCredits(CREDITS_TOTAL);
         drawCreditsBoard(); drawLiveFeed(); bigScreenTex.needsUpdate = true;
       }
       if (patch.state) a.state = patch.state;
-      if (patch.activity === 'permission' || patch.state === 'permission') {
+      var stalePw = permWalkFor(a);
+      if (stalePw && patch.activity !== 'permission' && patch.state !== 'permission') {
+        /* resolved elsewhere / done / offline: leave the permission queue */
+        permissionWalks.splice(permissionWalks.indexOf(stalePw), 1);
+        syncPermissionWalk();
+        if (an) { an.permBubble.visible = false; an.permBubble.material.opacity = 0; }
+      }
+      if (patch.offline) {
+        a.state = 'quiet';
+        returnToDesk(a, a.project + ' offline', function () {
+          if (an && an.group) an.group.visible = false;
+        });
+      } else if (patch.activity === 'permission' || patch.state === 'permission') {
         a.state = 'permission';
         a.permissionRequest = patch.permissionRequest || patch.task || a.task;
         startPermissionWalk(a, false);
       } else if (patch.activity === 'desk') {
-        returnToDesk(a);
+        returnToDesk(a, patch.label || a.project);
       } else if (patch.activity) {
         goActivity(a, patch.activity, patch.label || a.project);
       }

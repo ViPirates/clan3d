@@ -75,20 +75,30 @@ instead of auto-detecting contributors. See [docs/CONFIG.md](docs/CONFIG.md) and
 }
 ```
 
-## Live agents from any provider
+## Live agents — Claude Code and any provider
 
-Any agent system can drive the office with a tiny open event format
-([docs/EVENTS.md](docs/EVENTS.md)). Run the zero-dependency reference server, point Clan3D
-Settings → *Live events URL* at it, and push events from your agents:
+Your **running agents across different projects** in one office: one room
+per project, each agent at its own desk, subagents beside their parent,
+permission requests queueing at the owner cabin. **Claude Code works out
+of the box** via hooks ([docs/AGENT-WORKFLOW.md](docs/AGENT-WORKFLOW.md)):
 
 ```bash
-node server/server.js   # POST /events webhook, GET /events SSE stream
+node server/server.js                    # 1. event server + office host
+node adapters/claude-code/install.mjs    # 2. install Claude Code hooks
+# 3. open http://localhost:8787/?live=http://localhost:8787/events
+#    then use Claude Code as normal — sessions appear per project
 ```
+
+No setup handy? Open `?demo=workflow` for a clearly labelled simulated
+Claude workflow. Any other provider can drive the office with the same
+open event format ([docs/EVENTS.md](docs/EVENTS.md)):
 
 ```js
 import { Clan3D } from "./sdk/clan3d.js";
 const clan = new Clan3D("http://localhost:8787");
+await clan.agentStarted("nova", { project: "shop-api", task: "Fix checkout" });
 await clan.activity("nova", "research", "Comparing provider APIs");
+await clan.permission("nova", "Allow deploy to production?");
 await clan.credits("nova", 12500);
 await clan.done("nova", "Report shipped");
 ```
@@ -111,6 +121,11 @@ the right room with the right behaviour. A WebSocket endpoint works as well as S
   stretch), activity actions, permission walk to the owner cabin with decision bubble,
   walk-view greetings and Status?/Any blocker?/Keep going conversations
 - Full-range zoom (whole city to one laptop), full-DPR rendering with adaptive step-down
+- Live multi-project workflow: Claude Code hooks adapter, project rooms, team desks,
+  subagents beside parents, permission queue at the owner cabin
+- Seat reservation everywhere (gaming sofa/beanbags/second sofa, canteen, research,
+  meeting, lobby): agents sit beside each other, overflow canteen -> research -> lobby
+  -> waiting queue, never overlapping
 - Demo mode with a clearly labelled sample clan; honest empty/error states, no fake data
 - Optional GitHub token (Settings) for private repos and higher rate limits — stored only in
   your browser's localStorage, sent only to `api.github.com`
@@ -130,8 +145,11 @@ src/engine.js       the office engine (genericised viewer code; all names/rooms/
 src/engine.css      office HUD styles          src/styles.css  Clan3D chrome styles
 src/main.js         data-source bootstrap      src/office-config.js  demo/scan/config -> office
 src/github.js       project scan + mapping     src/config.js   .clan3d.json validation
-src/events.js       live event format + reducer
-server/server.js    reference webhook -> SSE bridge (zero deps)
+src/events.js       live event format + reducer (project/parent/tool aware)
+src/workflow.js     multi-project room/desk allocation + permission queue
+src/seats.js        reserved-seat allocator (no-overlap seating + overflow)
+adapters/claude-code/  Claude Code hook + safe settings installer
+server/server.js    reference event server: webhook -> SSE + state snapshot + static host
 sdk/                JS + Python event SDKs     tests/          node:test unit tests
 ```
 
@@ -148,6 +166,7 @@ sdk/                JS + Python event SDKs     tests/          node:test unit te
 ## Roadmap
 
 - [ ] GitHub OAuth sign-in (private repos without pasting a token)
+- [x] Claude Code hooks adapter (multi-project live workflow, see docs/AGENT-WORKFLOW.md)
 - [ ] Provider adapters: OpenClaw / Hermes gateway, OpenAI Agents SDK, LangGraph, CrewAI
 - [ ] GitHub App webhooks for push/PR/workflow live updates without polling
 - [ ] Office layout editor and more than 6 project rooms

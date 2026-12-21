@@ -10,15 +10,17 @@ from datetime import datetime, timezone
 
 
 class Clan3D:
-    def __init__(self, base_url: str):
+    def __init__(self, base_url: str, token: str = ""):
         self.base = base_url.rstrip("/")
+        self.token = token
 
     def send(self, event: dict) -> dict:
         event.setdefault("timestamp", datetime.now(timezone.utc).isoformat())
         req = urllib.request.Request(
             f"{self.base}/events",
             data=json.dumps(event).encode(),
-            headers={"content-type": "application/json"},
+            headers={"content-type": "application/json",
+                     **({"authorization": f"Bearer {self.token}"} if self.token else {})},
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=10) as res:
@@ -42,3 +44,15 @@ class Clan3D:
 
     def quiet(self, agent_id):
         return self.send({"type": "agent.quiet", "agentId": agent_id})
+
+    # Multi-project workflow helpers: project = room, parent_id = subagent.
+    def agent_started(self, agent_id, project=None, task="", **extra):
+        return self.send({"type": "agent.started", "agentId": agent_id,
+                          "project": project, "task": task, **extra})
+
+    def permission(self, agent_id, request, **extra):
+        return self.send({"type": "permission.requested", "agentId": agent_id,
+                          "task": request, "permissionRequest": request, **extra})
+
+    def offline(self, agent_id):
+        return self.send({"type": "agent.offline", "agentId": agent_id})

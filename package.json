@@ -16,8 +16,8 @@
   "scripts": {
     "server": "node server/server.js",
     "start": "npx --yes serve .",
-    "test": "node --test tests/clan3d.test.js"
+    "test": "node --test tests/clan3d.test.js tests/workflow.test.js"
   },
   "type": "module",
-  "version": "0.5.0"
+  "version": "0.6.0"
 }

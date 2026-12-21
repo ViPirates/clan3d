@@ -3,6 +3,7 @@
 // genericised Live Agent Viewer code (src/engine.js): every name, room, agent,
 // task and credit it renders comes from this config — nothing personal is
 // baked into the engine.
+import { allocateWorkflow } from "./workflow.js";
 const PALETTE = [
   ["#0e7c86", 0x0e7c86], ["#b45309", 0xb45309], ["#65a30d", 0x65a30d],
   ["#15803d", 0x15803d], ["#c2410c", 0xc2410c], ["#1d4ed8", 0x1d4ed8],
@@ -36,11 +37,13 @@ function unit(i, fields) {
     boardLines: fields.boardLines || [], theme: fields.theme || "code",
     greeting: fields.greeting || "", activity: fields.activity || "desk",
     permissionRequest: fields.permissionRequest || "",
+    roomSlot: fields.roomSlot ?? null, deskIndex: fields.deskIndex || 0,
+    label: fields.label || "",
     ...LOOKS[i % LOOKS.length],
   };
 }
 function baseOffice(fields) {
-  const agents = fields.agents.slice(0, 6);
+  const agents = fields.agents.slice(0, 18);
   const working = agents.filter(a => a.state === "working").length;
   const quiet = agents.filter(a => a.state === "quiet").length;
   const creditsTotal = agents.some(a => a.credits != null)
@@ -55,7 +58,7 @@ function baseOffice(fields) {
     statusLine: fields.statusLine || `${agents.length} agents · ${working} working · ${quiet} quiet`,
     activityNote: fields.activityNote || "",
     meetingLines: fields.meetingLines || [],
-    mode: fields.mode,
+    mode: fields.mode, allocation: fields.allocation || null,
   };
 }
 
@@ -301,4 +304,85 @@ export function engineActivityFor(activity) {
   return { working: "desk", research: "research", meeting: "meeting",
     canteen: "canteen", rest: "gaming", done: "gaming",
     needs_permission: "permission", quiet: "gaming" }[activity] || "desk";
+}
+
+// ---------- Live multi-project workflow -> office ----------
+// One room per project, agents at separate desks in their project room,
+// subagents beside their parent, permission queue on the owner board.
+// Credits appear only when events supplied them — never invented.
+export function liveOfficeConfig(state, opts = {}) {
+  const alloc = allocateWorkflow(state?.agents || {});
+  const demo = !!opts.demo;
+  const units = [];
+  for (const room of alloc.rooms) {
+    room.desks.forEach(({ agent: a, deskIndex }, di) => {
+      const stateName = a.status === "needs_permission" ? "permission"
+        : a.status === "done" ? "done" : a.status === "quiet" ? "quiet" : "working";
+      units.push(unit(room.roomSlot * 3 + di, {
+        id: a.id, project: room.project, label: a.name || a.id,
+        roomSlot: room.roomSlot, deskIndex,
+        sub: `${a.name || a.id} · ${a.provider || a.role || "agent"}${a.parentId ? " · subagent" : ""}`,
+        agentName: a.name || a.id, state: stateName,
+        bubble: (a.task || a.status || "").slice(0, 42),
+        task: a.task || `${a.name || a.id} in ${room.project}`,
+        last: a.lastSeen ? new Date(a.lastSeen).toLocaleTimeString("en-GB", { hour: "numeric", minute: "2-digit" }) : "just now",
+        credits: typeof a.credits === "number" ? a.credits : null,
+        theme: "code",
+        activity: deskIndex === 0 && a.activity ? engineActivityFor(a.activity) : "desk",
+        permissionRequest: stateName === "permission" ? (a.permissionRequest || a.task) : "",
+        github: `<b>Project:</b> ${esc(room.project)}<br>` +
+          `<b>Agent:</b> ${esc(a.name || a.id)} (${esc(a.provider || a.role || "agent")})` +
+          `${a.parentId ? "<br>Subagent of " + esc(a.parentId) : ""}` +
+          `${a.tool ? "<br>Tool: " + esc(a.tool) : ""}` +
+          `<br>${room.totalAgents} agent(s) in this project` +
+          (alloc.permissionQueue.length
+            ? `<br><b>Permission queue (${alloc.permissionQueue.length}):</b><br>` +
+              alloc.permissionQueue.map(q => `${esc(q.name)} (${esc(q.project)}): ${esc(q.request)}`).join("<br>")
+            : "<br>No permission requests waiting."),
+        boardTitle: room.project,
+        boardLines: [
+          [`${room.totalAgents} agent(s) · ${room.desks.length} at desks`, "#374151"],
+          ...room.desks.map(d => [`${d.agent.name || d.agent.id} — ${d.agent.status}`, "#15803d"]),
+          ...(alloc.overflowAgents.filter(o => o.project === room.project).length
+            ? [[`+${alloc.overflowAgents.filter(o => o.project === room.project).length} more (listed, no desk)`, "#b45309"]] : []),
+        ].slice(0, 4),
+        greeting: `Hello! I'm ${a.name || a.id}, working on ${room.project}. ${a.task || ""}`,
+      }));
+    });
+  }
+  const overflowNote = [
+    alloc.overflowProjects.length
+      ? `${alloc.overflowProjects.length} more project(s) not rendered (6-room cap): ${alloc.overflowProjects.map(o => o.project).join(", ")}.` : "",
+    alloc.overflowAgents.length
+      ? `${alloc.overflowAgents.length} agent(s) listed without a desk (3-per-room cap): ${alloc.overflowAgents.map(o => o.name).join(", ")}.` : "",
+  ].filter(Boolean).join(" ");
+  const when = new Date().toLocaleTimeString("en-GB", { hour: "numeric", minute: "2-digit" });
+  return baseOffice({
+    mode: demo ? "demo-workflow" : "live",
+    company: opts.company || "Agent HQ",
+    badge: demo ? "DEMO · SIMULATED CLAUDE WORKFLOW · NOT REAL AGENTS"
+      : alloc.totalAgents
+        ? `LIVE WORKFLOW · ${alloc.totalProjects} PROJECTS · ${alloc.totalAgents} AGENTS`
+        : "LIVE WORKFLOW · WAITING FOR AGENTS",
+    dataLabel: demo ? "Simulated workflow (demo)" : `Live events · ${when}`,
+    camTimeLabel: demo ? "DEMO" : when,
+    creditsAsOf: "from live events only",
+    owner: opts.owner || { name: "Owner", title: "Founder" },
+    assistant: { name: "Clan Assistant" },
+    activityNote: (demo
+      ? "Simulated Claude-style workflow (demo): projects, subagents, permission queue and seat overflow. "
+      : alloc.totalAgents
+        ? "Live agents from your event server. Rooms = projects, desks = agents, subagents beside their parent. "
+        : "Connected and waiting: start Claude Code (hooks installed) or send an event — rooms appear per project. ") +
+      "Credits show only if your provider sends them (Claude Code hooks do not). " + overflowNote,
+    meetingLines: [
+      alloc.permissionQueue.length
+        ? `${alloc.permissionQueue.length} permission request(s) waiting at the owner cabin.`
+        : "No permission requests waiting.",
+      `${alloc.renderedAgents} of ${alloc.totalAgents} agents rendered at desks.`,
+    ],
+    feed: (state?.feed || []).map(f => f.text),
+    agents: units,
+    allocation: alloc,
+  });
 }

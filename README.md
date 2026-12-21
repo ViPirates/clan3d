@@ -15,7 +15,17 @@ project subpath:
 ```
 github.com/facebook/react                     ->  vipirates.github.io/clan3d/facebook/react
 github.com/facebook/react/blob/main/README.md ->  vipirates.github.io/clan3d/facebook/react/blob/main/README.md
+github.com/ViPirates                          ->  vipirates.github.io/clan3d/ViPirates
 ```
+
+Two views, both by swap: a **repo URL** opens that project's office
+(rooms from its folders); a **profile URL** (`/owner`) opens the **owner
+office** — all that user/org's public repos in one office, each repo a
+room (6 most recently active rendered, forks/archived deprioritised but
+never hidden; the Repos panel lists and searches every repo, tap one to
+open its full office). Working/quiet state comes from last-push recency,
+the cabin feed from recent public events, ~4 API requests, session-cached.
+Private repos appear only with your own GitHub token in Settings.
 
 A bookmarklet on the landing page does the swap in one click from any
 GitHub repo page. For the pure swap with no extra segment

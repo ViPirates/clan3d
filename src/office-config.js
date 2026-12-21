@@ -213,6 +213,89 @@ export function configToOfficeConfig(config, clan) {
   });
 }
 
+// ---------- Owner view (/owner) -> office, one room per repo ----------
+export function ownerToOfficeConfig(clan, swapBase = "") {
+  const p = clan.profile;
+  const langCounts = {};
+  for (const r of clan.repos) if (r.language) langCounts[r.language] = (langCounts[r.language] || 0) + 1;
+  const topLangs = Object.entries(langCounts).sort((a, b) => b[1] - a[1]).slice(0, 4);
+  const totalStars = clan.repos.reduce((s, r) => s + (r.stars || 0), 0);
+  const units = clan.roomRepos.map((r, i) => unit(i, {
+    id: `repo-${r.name}`, project: r.name,
+    sub: `${r.language || "Code"} · ★ ${r.stars}${r.fork ? " · fork" : ""}${r.archived ? " · archived" : ""}${r.private ? " · private" : ""}`,
+    agentName: p.login, state: r.state,
+    bubble: `Pushed ${r.lastPush}`,
+    task: r.description || `${r.fullName} — no description on GitHub.`,
+    last: r.lastPush, credits: null, theme: "code", activity: r.activity,
+    github: `<b>GitHub:</b> ${esc(r.fullName)}<br>` +
+      `${esc(r.description || "No description.")}<br>` +
+      `★ ${r.stars} · forks ${r.forks} · open issues ${r.openIssues} · ${fmtBytes(r.sizeKB * 1024)}<br>` +
+      `Last push ${esc(r.lastPush)} (${esc(r.basis)})${r.licence ? ` · ${esc(r.licence)}` : ""}` +
+      `${r.topics.length ? `<br>Topics: ${r.topics.map(esc).join(", ")}` : ""}<br>` +
+      `<a href="${esc(swapBase)}/${esc(p.login)}/${esc(r.name)}">Open full office →</a>`,
+    boardTitle: r.name,
+    boardLines: [
+      [(r.description || r.fullName).slice(0, 46), "#374151"],
+      [`${r.language || "—"} · ★ ${r.stars} · forks ${r.forks}`, "#15803d"],
+      [`issues ${r.openIssues} · ${fmtBytes(r.sizeKB * 1024)} · pushed ${r.lastPush}`, "#374151"],
+      ...(r.fork || r.archived || r.private
+        ? [[`${r.fork ? "fork " : ""}${r.archived ? "archived " : ""}${r.private ? "private" : ""}`.trim(), "#b45309"]] : []),
+    ],
+    greeting: `Hello! This room is ${r.fullName}. ${r.description || ""} Last push ${r.lastPush}.`,
+  }));
+  const fillers = [
+    ["All Repos", [[`${clan.listedRepos} repos listed`, "#374151"],
+      [`${clan.roomRepos.length} rooms in this office`, "#15803d"],
+      ["Repos panel lists every repo", "#374151"]]],
+    ["Languages", topLangs.map(([l, n]) => [`${l} — ${n} repo${n === 1 ? "" : "s"}`, "#374151"])],
+    ["Profile", [[p.name, "#374151"],
+      [`${p.type}${p.company ? " · " + p.company : ""}`, "#15803d"],
+      [`followers ${p.followers ?? "—"} · ★ ${totalStars} total`, "#374151"]]],
+  ];
+  for (const [label, lines] of fillers) {
+    if (units.length >= 6) break;
+    const i = units.length;
+    units.push(unit(i, {
+      id: `owner-board-${i}`, project: label, sub: `${p.login} · owner board`,
+      agentName: p.login, state: "quiet", bubble: lines[0]?.[0]?.slice(0, 42) || label,
+      task: lines.map(l => l[0]).join(" · "), last: "at load time",
+      theme: "checklist", activity: "gaming",
+      github: `<b>GitHub:</b> ${esc(p.login)} — ${clan.listedRepos} repos listed.`,
+      boardTitle: label, boardLines: lines.slice(0, 4),
+      greeting: `Hello! This room shows ${label} for ${p.login}.`,
+    }));
+  }
+  if (!units.length) {
+    units.push(unit(0, {
+      id: "owner-empty", project: "No public repos", sub: p.login,
+      agentName: p.login, state: "quiet", bubble: "No public repos",
+      task: `${p.login} has no public repositories to build rooms from.`,
+      last: "at load time", theme: "checklist", activity: "gaming",
+      github: `<b>GitHub:</b> ${esc(p.login)}`, boardTitle: "Repos",
+      boardLines: [["No public repos", "#374151"]],
+      greeting: `Hello! ${p.login} has no public repos yet.`,
+    }));
+  }
+  const when = new Date().toLocaleString("en-GB", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+  return baseOffice({
+    mode: "owner", company: `${p.name} HQ`,
+    badge: `OWNER VIEW · ${clan.listedRepos} REPOS · ${clan.roomRepos.length} ROOMS`,
+    dataLabel: `Loaded ${when}`, camTimeLabel: when,
+    owner: { name: p.name, title: p.company || (p.type === "Organization" ? "Organization" : "GitHub user") },
+    assistant: { name: "Clan Assistant" },
+    activityNote: "One room per repo (6 most recently active; forks/archived deprioritised, never hidden — Repos panel lists all). " +
+      "Working/quiet state comes from last-push recency. " +
+      (clan.includesPrivate ? "Private repos included via your token."
+        : "Public repos only — add your own GitHub token in Settings to include private repos."),
+    meetingLines: [
+      `${clan.listedRepos} repos · ★ ${totalStars} total stars.`,
+      topLangs.length ? `Main languages: ${topLangs.map(([l]) => l).join(", ")}.` : "No language data.",
+    ],
+    feed: clan.feed.map(f => f.text),
+    agents: units,
+  });
+}
+
 // Live-event activity -> engine activity destination.
 export function engineActivityFor(activity) {
   return { working: "desk", research: "research", meeting: "meeting",

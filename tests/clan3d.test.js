@@ -273,7 +273,7 @@ test("swap: issues/pull/actions/releases/commits views", () => {
 });
 
 test("swap: invalid paths are rejected", () => {
-  for (const p of ["/", "/facebook", "/settings/profile", "/explore/trending",
+  for (const p of ["/", "/settings/profile", "/explore/trending",
     "/src/main.js", "/docs/SCAN.md", "/-bad/repo", "/owner/..", "/owner/.",
     "/owner name/repo", ""]) {
     assert.equal(parseGitHubPath(p), null, p);
@@ -348,4 +348,112 @@ test("swap: swapUrlFor + bookmarklet build the swapped URL", () => {
   assert.ok(bm.includes("location.pathname"));
   const bmRoot = bookmarkletCode("https://clan3d.example.com", "/");
   assert.ok(bmRoot.includes("'https://clan3d.example.com'+location.pathname"));
+});
+
+// ---------- Owner view (/owner) ----------
+import { mapOwnerToClan, selectRoomRepos, repoActivity, relativeTime,
+  eventFeedLine } from "../src/github.js";
+import { ownerToOfficeConfig } from "../src/office-config.js";
+
+test("owner: single-segment path is owner view, reserved words are not", () => {
+  const r = parseGitHubPath("/ViPirates");
+  assert.equal(r.view, "owner"); assert.equal(r.owner, "ViPirates"); assert.equal(r.repo, null);
+  assert.equal(parseGitHubPath("/ViPirates/").view, "owner");
+  assert.equal(parseGitHubPath("/facebook").view, "owner");
+  for (const p of ["/demo", "/settings", "/login", "/explore", "/src", "/docs", "/-bad"]) {
+    assert.equal(parseGitHubPath(p), null, p);
+  }
+  // Owner vs repo disambiguation.
+  assert.equal(parseGitHubPath("/ViPirates/clan3d").view, "office");
+  assert.equal(parseGitHubPath("/ViPirates/clan3d").repo, "clan3d");
+});
+
+test("owner: ?owner=, profile URL paste, bare username", () => {
+  const q = parseLocationRoute({ hostname: "vipirates.github.io",
+    pathname: "/clan3d/", search: "?owner=ViPirates" });
+  assert.equal(q.route.view, "owner"); assert.equal(q.route.owner, "ViPirates");
+  const pages = parseLocationRoute({ hostname: "vipirates.github.io",
+    pathname: "/clan3d/ViPirates", search: "" });
+  assert.equal(pages.basePath, "/clan3d/"); assert.equal(pages.route.view, "owner");
+  const root = parseLocationRoute({ hostname: "clan3d.example.com",
+    pathname: "/ViPirates", search: "" });
+  assert.equal(root.route.view, "owner");
+  assert.equal(parseSwapInput("https://github.com/ViPirates").view, "owner");
+  assert.equal(parseSwapInput("github.com/ViPirates").owner, "ViPirates");
+  assert.equal(parseSwapInput("ViPirates").view, "owner");
+  assert.equal(parseSwapInput("https://vipirates.github.io/clan3d/ViPirates").view, "owner");
+  assert.equal(parseSwapInput("demo"), null);
+  assert.equal(swapUrlFor("https://vipirates.github.io", "/clan3d/",
+    parseGitHubPath("/ViPirates")), "https://vipirates.github.io/clan3d/ViPirates");
+  assert.equal(routeToQuery(parseGitHubPath("/ViPirates")), "?owner=ViPirates");
+});
+
+const NOW = new Date("2026-12-21T12:00:00Z").getTime();
+const repoFixture = (name, pushed, extra = {}) => ({
+  name, full_name: `acme/${name}`, description: `${name} project`, language: "TypeScript",
+  stargazers_count: 10, forks_count: 2, open_issues_count: 3, size: 2048,
+  pushed_at: pushed, created_at: "2025-01-01T00:00:00Z",
+  license: { spdx_id: "MIT" }, topics: ["agents"], fork: false, archived: false,
+  private: false, default_branch: "main", html_url: `https://github.com/acme/${name}`,
+  ...extra,
+});
+
+test("owner: rooms = 6 most recent, forks/archived deprioritised not hidden", () => {
+  const repos = [
+    repoFixture("fresh-fork", "2026-12-21T00:00:00Z", { fork: true }),
+    repoFixture("old-archived", "2026-12-20T00:00:00Z", { archived: true }),
+    ...Array.from({ length: 7 }, (_, i) =>
+      repoFixture(`repo${i}`, `2026-12-${19 - i}T00:00:00Z`)),
+  ];
+  const rooms = selectRoomRepos(repos);
+  assert.equal(rooms.length, 6);
+  assert.ok(!rooms.some(r => r.name === "fresh-fork"));
+  assert.ok(!rooms.some(r => r.name === "old-archived"));
+  assert.equal(rooms[0].name, "repo0");
+  const clan = mapOwnerToClan({
+    profile: { login: "acme", name: "Acme", type: "Organization", public_repos: 9, followers: 5 },
+    repos, events: [], now: NOW,
+  });
+  assert.equal(clan.repos.length, 9); // nothing hidden
+  assert.equal(clan.roomRepos.length, 6);
+  assert.equal(clan.repos.find(r => r.name === "fresh-fork").inOffice, false);
+  assert.equal(clan.repos.find(r => r.name === "repo0").inOffice, true);
+});
+
+test("owner: activity state from push recency, archived = done", () => {
+  assert.equal(repoActivity(repoFixture("a", "2026-12-20T00:00:00Z"), NOW).state, "working");
+  assert.equal(repoActivity(repoFixture("a", "2026-06-01T00:00:00Z"), NOW).state, "quiet");
+  const arch = repoActivity(repoFixture("a", "2026-12-20T00:00:00Z", { archived: true }), NOW);
+  assert.equal(arch.state, "done"); assert.equal(arch.activity, "rest");
+  assert.equal(relativeTime("2026-12-21T11:59:30Z", NOW), "just now");
+  assert.equal(relativeTime("2026-12-19T12:00:00Z", NOW), "2 days ago");
+  assert.equal(relativeTime("2025-12-21T12:00:00Z", NOW), "1 yr ago");
+});
+
+test("owner: events feed + office config, credits never invented", () => {
+  assert.match(eventFeedLine({ type: "PushEvent", repo: { name: "acme/widgets" },
+    payload: { size: 3, ref: "refs/heads/main" } }), /Pushed 3/);
+  assert.match(eventFeedLine({ type: "PullRequestEvent", repo: { name: "acme/widgets" },
+    payload: { action: "opened", pull_request: { number: 7, title: "Add cache" } } }), /PR #7/);
+  const clan = mapOwnerToClan({
+    profile: { login: "acme", name: "Acme Inc", type: "Organization",
+      company: "Acme", bio: "We build agents", public_repos: 2, followers: 42 },
+    repos: [repoFixture("widgets", "2026-12-21T00:00:00Z"),
+            repoFixture("gadgets", "2026-01-01T00:00:00Z", { language: "Python" })],
+    events: [{ type: "PushEvent", repo: { name: "acme/widgets" },
+      payload: { size: 2, ref: "refs/heads/main" }, created_at: "2026-12-21T01:00:00Z" }],
+    now: NOW, requestsUsed: 4, rateRemaining: 55,
+  });
+  const cfg = ownerToOfficeConfig(clan, "/clan3d");
+  assert.equal(cfg.company, "Acme Inc HQ");
+  assert.equal(cfg.owner.name, "Acme Inc");
+  assert.equal(cfg.agents[0].project, "widgets");
+  assert.equal(cfg.agents[0].state, "working");
+  assert.equal(cfg.agents[1].state, "quiet");
+  assert.match(cfg.agents[0].github, /Open full office/);
+  assert.match(cfg.agents[0].github, /\/clan3d\/acme\/widgets/);
+  assert.equal(cfg.creditsTotal, null);
+  assert.equal(cfg.showCredits, false);
+  assert.ok(cfg.feed.some(f => f.includes("Pushed 2")));
+  assert.match(cfg.badge, /OWNER VIEW/);
 });

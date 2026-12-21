@@ -5,6 +5,7 @@ Clan3D works like `github.dev` (VS Code) and `gitdiagram.com` (repo diagram):
 opens as a live 3D office.** The path is kept exactly as GitHub wrote it.
 
 ```
+github.com/facebook                              ->  <clan3d-host>/facebook
 github.com/facebook/react                        ->  <clan3d-host>/facebook/react
 github.com/facebook/react/tree/main/packages     ->  <clan3d-host>/facebook/react/tree/main/packages
 github.com/facebook/react/blob/main/README.md    ->  <clan3d-host>/facebook/react/blob/main/README.md
@@ -18,6 +19,7 @@ What each deep link does after the office loads:
 
 | Swapped path | Behaviour |
 |---|---|
+| `/owner` | **Owner office**: all that user/org's public repos in one office, each repo a room (6 most recently active rendered; Repos panel lists/searches all, tap to open that repo's office). ~4 API requests, session-cached; private repos only with the owner's own token |
 | `/owner/repo` | Scan the default branch, build the office |
 | `/owner/repo/tree/<branch>/<folder>` | Scan **that branch**; Files explorer opens filtered to the folder, its room named |
 | `/owner/repo/blob/<branch>/<file>` | Scan that branch; Files explorer opens focused/highlighted on the file and its office room |

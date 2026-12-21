@@ -28,6 +28,7 @@ const RESERVED_OWNERS = new Set([
   "search", "topics", "trending", "collections", "events", "sponsors",
   "about", "features", "pricing", "orgs", "users", "new", "join", "apps",
   "codespaces", "dashboard", "pulls", "issues", "gists", "stars", "watching",
+  "demo", "settings", "login", "admin", "api", "assets", "static",
 ]);
 // First segments that are Clan3D's own static files (domain-root hosting):
 // /src/main.js must never be read as owner=src repo=main.js.
@@ -61,6 +62,13 @@ export const pathSegments = (pathname) =>
 // slashy branch names.
 export function parseGitHubPath(pathname) {
   const seg = pathSegments(pathname);
+  if (seg.length === 1) {
+    // Owner view: /owner — one office with all that user/org's repos.
+    const owner = seg[0];
+    if (APP_SEGMENTS.has(owner.toLowerCase()) || !isValidOwner(owner)) return null;
+    return { owner, repo: null, view: "owner", number: null, refSegments: [],
+      branch: null, filePath: null, folderPath: null, tag: null, runId: null };
+  }
   if (seg.length < 2) return null;
   const [ownerRaw, repoRaw, ...rest] = seg;
   if (APP_SEGMENTS.has(ownerRaw.toLowerCase())) return null;
@@ -154,6 +162,12 @@ export function parseLocationRoute(loc) {
   const { hostname = "", pathname = "/", search = "" } = loc || {};
   const basePath = detectBasePath(hostname, pathname);
   const params = new URLSearchParams(search || "");
+  const qOwner = params.get("owner");
+  if (qOwner && isValidOwner(qOwner) && !params.get("repo")) {
+    return { basePath, route: { owner: qOwner, repo: null, view: "owner",
+      number: null, refSegments: [], branch: null, filePath: null,
+      folderPath: null, tag: null, runId: null } };
+  }
   const qRepo = params.get("repo");
   if (qRepo) {
     const [owner, repoRaw] = qRepo.split("/");
@@ -202,14 +216,16 @@ export function parseSwapInput(input) {
     const host = url[1].toLowerCase();
     const path = "/" + url[2].split(/[?#]/)[0];
     // Swapped URL on a Pages project subpath: /clan3d/owner/repo —
-    // the first segment is the app base, not the owner.
+    // the first segment is the app base, not the owner. /clan3d/owner
+    // (owner view) drops the base the same way.
     if (host.endsWith(".github.io")) {
       const seg = pathSegments(path);
-      if (seg.length >= 3) return parseGitHubPath("/" + seg.slice(1).join("/"));
+      if (seg.length >= 2) return parseGitHubPath("/" + seg.slice(1).join("/"));
       return null;
     }
     return parseGitHubPath(path);
   }
+  // Plain owner/repo, deep path, or a bare username/org (owner view).
   return parseGitHubPath("/" + s.split(/[?#]/)[0]);
 }
 
@@ -217,6 +233,8 @@ export function parseSwapInput(input) {
 // origin + basePath + owner/repo (+ deep path when known).
 export function swapUrlFor(origin, basePath, route) {
   if (!route) return origin + basePath;
+  if (route.view === "owner" || !route.repo)
+    return origin + basePath + encodeURIComponent(route.owner);
   let p = `${route.owner}/${route.repo}`;
   if ((route.view === "tree" || route.view === "blob") && route.refSegments?.length)
     p += `/${route.view}/${route.refSegments.map(encodeURIComponent).join("/")}`;
@@ -231,6 +249,8 @@ export function swapUrlFor(origin, basePath, route) {
 
 // Query-string form (404.html redirect target / hosts without rewrites).
 export function routeToQuery(route) {
+  if (route.view === "owner" || !route.repo)
+    return "?" + new URLSearchParams({ owner: route.owner }).toString();
   const q = new URLSearchParams({ repo: `${route.owner}/${route.repo}` });
   if (route.view && route.view !== "office") q.set("view", route.view);
   if (route.number) q.set("n", String(route.number));

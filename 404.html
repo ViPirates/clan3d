@@ -20,9 +20,19 @@
       seg = seg.slice(1);
     }
     var appSeg = { src: 1, docs: 1, examples: 1, sdk: 1, server: 1, tests: 1, assets: 1 };
-    if (seg.length < 2 || appSeg[seg[0].toLowerCase()] ||
+    var reserved = { demo: 1, settings: 1, login: 1, explore: 1, marketplace: 1,
+      notifications: 1, search: 1, topics: 1, trending: 1, about: 1, features: 1,
+      pricing: 1, orgs: 1, users: 1, new: 1, join: 1, apps: 1, dashboard: 1 };
+    if (!seg.length || appSeg[seg[0].toLowerCase()] || reserved[seg[0].toLowerCase()] ||
         !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(seg[0])) {
       location.replace(base);
+      return;
+    }
+    if (seg.length === 1) {
+      // Owner view: /owner -> /?owner=owner (all repos, one office)
+      var qo = new URLSearchParams(location.search);
+      qo.set("owner", seg[0]);
+      location.replace(base + "?" + qo.toString() + location.hash);
       return;
     }
     var owner = seg[0], repo = seg[1].replace(/\.git$/i, ""), rest = seg.slice(2);

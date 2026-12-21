@@ -5,16 +5,17 @@
 // cached in sessionStorage, so the office is always built from real data.
 import * as THREE from "three";
 import { demoConfig, validateConfig } from "./config.js";
-import { fetchRepoScan, fetchRepoConfig, LANG_COLORS, roomForPath } from "./github.js";
+import { fetchRepoScan, fetchRepoConfig, fetchOwnerScan, LANG_COLORS, roomForPath } from "./github.js";
 import { parseLocationRoute, parseSwapInput, swapUrlFor, bookmarkletCode,
   resolveRefSegments } from "./route.js";
-import { demoOfficeConfig, scanToOfficeConfig, configToOfficeConfig, engineActivityFor, esc } from "./office-config.js";
+import { demoOfficeConfig, scanToOfficeConfig, configToOfficeConfig, ownerToOfficeConfig, engineActivityFor, esc } from "./office-config.js";
 import { applyEvent } from "./events.js";
 
 window.THREE = THREE;
 const $ = (s) => document.querySelector(s);
 let engineStarted = false;
 let clanState = null;      // scan state (repo mode) for Files/Scan panels
+let ownerState = null;     // owner view state for Repos panel
 let eventState = null;     // reducer state for live events
 let demoTimer = null, eventSource = null, socket = null;
 
@@ -24,6 +25,8 @@ const { route: bootRoute, basePath } = parseLocationRoute(location);
 const swapOrigin = location.origin;
 $("#swapExample").textContent =
   `${location.host}${basePath.replace(/\/$/, "")}/facebook/react`;
+$("#swapExampleOwner").textContent =
+  `${location.host}${basePath.replace(/\/$/, "")}/facebook`;
 const bmCode = bookmarkletCode(swapOrigin, basePath);
 $("#bookmarklet").href = bmCode;
 $("#copyBookmarklet").onclick = async () => {
@@ -46,6 +49,7 @@ function toast(msg) {
 function startDemo() {
   clanState = null;
   $("#clanFilesBtn").hidden = true; $("#clanScanBtn").hidden = true;
+  $("#clanReposBtn").hidden = true; $("#clanOwnerBtn").hidden = true;
   bootOffice(demoOfficeConfig()).then(() => {
     const script = [
       ["atlas", "meeting", "Reviewing PR #42 with Echo (demo)"], ["echo", "desk", "Applying review fixes (demo)"],
@@ -68,15 +72,22 @@ const SCAN_STEPS = [
   ["repo", "Repository"], ["tree", "Every file (tree)"], ["languages", "Languages"],
   ["manifests", "README + manifests"], ["people", "Contributors by commit paths"], ["done", "Office built"],
 ];
+const OWNER_STEPS = [
+  ["repo", "Profile"], ["tree", "All public repos"],
+  ["people", "Recent public activity"], ["done", "Office built"],
+];
+let activeSteps = SCAN_STEPS;
 function showScan(owner, repo) {
   $("#landing").hidden = true;
   const ov = $("#scanOverlay"); ov.hidden = false;
-  $("#scanTitle").textContent = `Scanning ${owner}/${repo}…`;
-  $("#scanSteps").innerHTML = SCAN_STEPS.map(([id, label]) => `<li data-step="${id}">${label}</li>`).join("");
+  activeSteps = repo ? SCAN_STEPS : OWNER_STEPS;
+  $("#scanTitle").textContent = repo ? `Scanning ${owner}/${repo}…`
+    : `Loading ${owner}'s repos…`;
+  $("#scanSteps").innerHTML = activeSteps.map(([id, label]) => `<li data-step="${id}">${label}</li>`).join("");
   $("#scanMeta").textContent = "";
 }
 function scanProgress(p) {
-  const order = SCAN_STEPS.map(s => s[0]);
+  const order = activeSteps.map(s => s[0]);
   const idx = order.indexOf(p.step);
   document.querySelectorAll("#scanSteps li").forEach((li, i) => {
     li.classList.toggle("done", i < idx || p.step === "done" || p.step === "cache");
@@ -113,6 +124,14 @@ async function openRepo(route) {
     }
     $("#scanOverlay").hidden = true;
     $("#clanFilesBtn").hidden = false; $("#clanScanBtn").hidden = false;
+    $("#clanReposBtn").hidden = true;
+    const ownerBtn = $("#clanOwnerBtn");
+    ownerBtn.hidden = false;
+    ownerBtn.textContent = `← ${owner}`;
+    ownerBtn.title = `All ${owner} repos (owner office)`;
+    ownerBtn.onclick = () => {
+      location.href = swapUrlFor(swapOrigin, basePath, { owner, repo: null, view: "owner" });
+    };
     // Show the clean swapped URL in the address bar, whatever form
     // (path, 404 query redirect, pasted URL) brought us here.
     const events = new URLSearchParams(location.search).get("events");
@@ -132,6 +151,76 @@ async function openRepo(route) {
     $("#landing").hidden = false;
     $("#landingError").textContent = e.message;
   }
+}
+
+// ---------- Owner view: /owner -> all repos, one office ----------
+async function openOwner(route) {
+  if (engineStarted) {
+    location.href = swapUrlFor(swapOrigin, basePath, route);
+    return;
+  }
+  clearInterval(demoTimer);
+  showScan(route.owner, null);
+  try {
+    const token = localStorage.getItem("clan3d.githubToken") || "";
+    const clan = await fetchOwnerScan(route.owner, token, scanProgress);
+    ownerState = clan;
+    $("#scanOverlay").hidden = true;
+    $("#clanReposBtn").hidden = false;
+    $("#clanFilesBtn").hidden = true; $("#clanScanBtn").hidden = true;
+    $("#clanOwnerBtn").hidden = true;
+    const events = new URLSearchParams(location.search).get("events");
+    history.replaceState(null, "", swapUrlFor("", basePath, route) +
+      (events ? `?events=${encodeURIComponent(events)}` : ""));
+    await bootOffice(ownerToOfficeConfig(clan, basePath.replace(/\/$/, "")));
+    toast(`${clan.profile.login}: ${clan.listedRepos} repos listed · ` +
+      `${clan.roomRepos.length} rooms (most recently active)` +
+      (clan.fromCache ? " · session cache" : ` · ${clan.requestsUsed} API requests`) +
+      (clan.includesPrivate ? " · private included" : ""));
+    if (clan.totalRepos > clan.listedRepos)
+      toast(`Showing ${clan.listedRepos} of ${clan.totalRepos} repos (most recently pushed first)`);
+  } catch (e) {
+    $("#scanOverlay").hidden = true;
+    $("#landing").hidden = false;
+    $("#landingError").textContent = e.message;
+  }
+}
+function openRoute(route) {
+  if (route.view === "owner" || !route.repo) openOwner(route);
+  else openRepo(route);
+}
+function showRepos() {
+  if (!ownerState) return;
+  const p = ownerState.profile;
+  openPanel(`Repos — ${p.login}`, `
+    <p>${esc(p.name)}${p.bio ? " · " + esc(p.bio) : ""}<br>
+    ${ownerState.listedRepos} repos listed · ${ownerState.roomRepos.length} rendered as rooms
+    (most recently active; forks/archived deprioritised, never hidden)
+    ${ownerState.includesPrivate ? "<br>Private repos included via your token."
+      : "<br>Public repos only — your own token in Settings adds private repos."}
+    <br>API requests: ${ownerState.fromCache ? "0 (cache)" : ownerState.requestsUsed ?? "—"}
+    · rate remaining ${ownerState.rateRemaining ?? "—"}</p>
+    <input id="repoSearch" type="search" placeholder="Search repos…" aria-label="Search repos">
+    <div id="repoList"></div>`);
+  const list = $("#repoList");
+  const render = (q) => {
+    const repos = ownerState.repos.filter(r =>
+      !q || r.name.toLowerCase().includes(q) || (r.language || "").toLowerCase().includes(q));
+    list.innerHTML = repos.map(r => `
+      <div class="fileRow" data-repo="${esc(r.name)}">
+        <span class="langDot" style="background:${LANG_COLORS[r.language] || LANG_COLORS.Other}"></span>
+        <span><strong>${esc(r.name)}</strong>${r.inOffice ? " · room" : ""}
+          ${r.fork ? " · fork" : ""}${r.archived ? " · archived" : ""}${r.private ? " · private" : ""}
+          <br><small>${esc(r.language || "—")} · ★ ${r.stars} · pushed ${esc(r.lastPush)}</small></span>
+        <small>Open office →</small>
+      </div>`).join("") || "<p>No repos match.</p>";
+    list.querySelectorAll(".fileRow").forEach(row => row.onclick = () => {
+      location.href = swapUrlFor(swapOrigin, basePath,
+        { owner: p.login, repo: row.dataset.repo, view: "office" });
+    });
+  };
+  render("");
+  $("#repoSearch").oninput = (e) => render(e.target.value.trim().toLowerCase());
 }
 
 // Deep swapped link (/blob/…, /issues/…, /actions…): after the office
@@ -322,12 +411,13 @@ function connectEvents(url) {
 $("#repoForm").onsubmit = (e) => {
   e.preventDefault();
   const route = parseSwapInput($("#repoInput").value);
-  if (route) openRepo(route);
+  if (route) openRoute(route);
   else $("#landingError").textContent =
-    "Enter owner/repo or any GitHub repository URL — deep links like /tree/… or /blob/… work too.";
+    "Enter a username, owner/repo, or any GitHub URL — profile and deep links work too.";
 };
 $("#demoBtn").onclick = () => { $("#landing").hidden = true; if (!engineStarted) startDemo(); };
 $("#clanFilesBtn").onclick = showFiles;
+$("#clanReposBtn").onclick = showRepos;
 $("#clanScanBtn").onclick = showScanSummary;
 $("#clanSettingsBtn").onclick = showSettings;
 $("#clanOpenBtn").onclick = () => { $("#landing").hidden = false; };
@@ -335,7 +425,7 @@ $("#clanOpenBtn").onclick = () => { $("#landing").hidden = false; };
 const params = new URLSearchParams(location.search);
 if (bootRoute) {
   $("#landing").hidden = true;
-  openRepo(bootRoute);
+  openRoute(bootRoute);
 } else {
   startDemo();   // demo office behind the landing card
 }

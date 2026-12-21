@@ -127,6 +127,8 @@
 
   <!-- Clan3D chrome: landing / scan / files / settings (engine HUD above) -->
   <nav id="clanBar">
+    <button id="clanOwnerBtn" class="glass" hidden>Owner</button>
+    <button id="clanReposBtn" class="glass" hidden>Repos</button>
     <button id="clanFilesBtn" class="glass" hidden>Files</button>
     <button id="clanScanBtn" class="glass" hidden>Scan</button>
     <button id="clanOpenBtn" class="glass">Open repo</button>
@@ -139,7 +141,7 @@
        contributors sit where their commits touched code.</p>
     <form id="repoForm">
       <input id="repoInput" type="text" inputmode="url" autocomplete="off" spellcheck="false"
-             placeholder="owner/repo  or  https://github.com/owner/repo" aria-label="GitHub repository">
+             placeholder="owner, owner/repo, or any GitHub URL" aria-label="GitHub owner or repository">
       <button type="submit">Scan &amp; open office</button>
     </form>
     <div class="swapBox">
@@ -149,6 +151,8 @@
          <code>/blob/&lt;branch&gt;/&lt;file&gt;</code>, <code>/issues</code>, <code>/pull</code>,
          <code>/actions</code>, <code>/releases</code>.</p>
       <p class="swapExample"><code>github.com/facebook/react</code><span aria-hidden="true"> → </span><code id="swapExample">…/facebook/react</code></p>
+      <p class="swapExample"><code>github.com/facebook</code><span aria-hidden="true"> → </span><code id="swapExampleOwner">…/facebook</code></p>
+      <p class="hint" style="text-align:center">Repo URL → that project's office. Profile URL → one office with <strong>all</strong> their repos, each repo a room.</p>
       <p class="hint">One-click swap: drag this bookmarklet to your bookmarks bar, then click it
          on any GitHub repo page —
          <a id="bookmarklet" href="#" draggable="true">Open in Clan3D</a>

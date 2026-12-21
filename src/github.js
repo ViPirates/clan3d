@@ -545,6 +545,144 @@ export async function fetchRepoClan(owner, repo, token) {
   return fetchRepoScan(owner, repo, token);
 }
 
+// ---------------- Owner view: /owner -> all repos, one office ----------------
+export function relativeTime(iso, now = Date.now()) {
+  const t = new Date(iso || 0).getTime();
+  if (!t) return "unknown";
+  const s = Math.max(0, Math.floor((now - t) / 1000));
+  if (s < 60) return "just now";
+  const m = Math.floor(s / 60); if (m < 60) return `${m} min ago`;
+  const h = Math.floor(m / 60); if (h < 24) return `${h} hr ago`;
+  const d = Math.floor(h / 24); if (d < 30) return `${d} day${d === 1 ? "" : "s"} ago`;
+  const mo = Math.floor(d / 30); if (mo < 12) return `${mo} mo ago`;
+  const y = Math.floor(mo / 12); return `${y} yr${y === 1 ? "" : "s"} ago`;
+}
+
+// Honest activity state from last push recency (labelled as such in UI).
+export function repoActivity(repo, now = Date.now()) {
+  if (repo?.archived) return { state: "done", activity: "rest", basis: "archived" };
+  const days = (now - new Date(repo?.pushed_at || 0).getTime()) / 86400000;
+  if (days <= 30) return { state: "working", activity: "desk", basis: `pushed ${relativeTime(repo.pushed_at, now)}` };
+  return { state: "quiet", activity: "gaming", basis: `last push ${relativeTime(repo.pushed_at, now)}` };
+}
+
+// Rooms = most recently active repos, forks/archived deprioritised
+// (never hidden — every repo stays in the Repos panel list).
+export function selectRoomRepos(repos, cap = 6) {
+  const byPush = (a, b) => new Date(b.pushed_at || 0) - new Date(a.pushed_at || 0);
+  const primary = repos.filter(r => !r.fork && !r.archived).sort(byPush);
+  const rest = repos.filter(r => r.fork || r.archived).sort(byPush);
+  return [...primary, ...rest].slice(0, cap);
+}
+
+export function eventFeedLine(e) {
+  const repo = e?.repo?.name || "";
+  const p = e?.payload || {};
+  switch (e?.type) {
+    case "PushEvent": return `Pushed ${p.size ?? p.commits?.length ?? ""} commit(s) to ${repo} (${(p.ref || "").replace("refs/heads/", "")})`;
+    case "PullRequestEvent": return `${p.action || "updated"} PR #${p.pull_request?.number ?? "?"} in ${repo}: ${p.pull_request?.title || ""}`;
+    case "IssuesEvent": return `${p.action || "updated"} issue #${p.issue?.number ?? "?"} in ${repo}: ${p.issue?.title || ""}`;
+    case "IssueCommentEvent": return `Commented on #${p.issue?.number ?? "?"} in ${repo}`;
+    case "CreateEvent": return `Created ${p.ref_type || "ref"} ${p.ref || ""} in ${repo}`.trim();
+    case "DeleteEvent": return `Deleted ${p.ref_type || "ref"} ${p.ref || ""} in ${repo}`.trim();
+    case "ReleaseEvent": return `Released ${p.release?.tag_name || ""} in ${repo}`;
+    case "WatchEvent": return `Starred ${repo}`;
+    case "ForkEvent": return `Forked ${repo}`;
+    case "PublicEvent": return `Made ${repo} public`;
+    case "MemberEvent": return `Member ${p.action || "changed"} in ${repo}`;
+    default: return e?.type ? `${e.type.replace(/Event$/, "")} in ${repo}` : "";
+  }
+}
+
+export function mapOwnerToClan({ profile, repos = [], events = [], now = Date.now(),
+  requestsUsed = null, rateRemaining = null, fromCache = false, includesPrivate = false }) {
+  const sorted = [...repos].sort((a, b) =>
+    new Date(b.pushed_at || 0) - new Date(a.pushed_at || 0));
+  const roomRepos = selectRoomRepos(sorted);
+  const roomNames = new Set(roomRepos.map(r => r.full_name));
+  const norm = (r) => ({
+    name: r.name, fullName: r.full_name, description: r.description || "",
+    language: r.language || "", stars: r.stargazers_count ?? 0,
+    forks: r.forks_count ?? 0, openIssues: r.open_issues_count ?? 0,
+    sizeKB: r.size ?? 0, pushedAt: r.pushed_at || "", createdAt: r.created_at || "",
+    licence: r.license?.spdx_id || r.license?.name || "", topics: r.topics || [],
+    fork: !!r.fork, archived: !!r.archived, private: !!r.private,
+    defaultBranch: r.default_branch || "", url: r.html_url || "",
+    homepage: r.homepage || "", inOffice: roomNames.has(r.full_name),
+    ...repoActivity(r, now),
+    lastPush: relativeTime(r.pushed_at, now),
+  });
+  const allRepos = sorted.map(norm);
+  const byFull = Object.fromEntries(allRepos.map(r => [r.fullName, r]));
+  return {
+    mode: "owner",
+    profile: {
+      login: profile?.login || "", name: profile?.name || profile?.login || "",
+      type: profile?.type || "User", bio: profile?.bio || "",
+      company: profile?.company || "", avatar: profile?.avatar_url || "",
+      followers: profile?.followers ?? null, following: profile?.following ?? null,
+      publicRepos: profile?.public_repos ?? allRepos.length,
+      url: profile?.html_url || "", createdAt: profile?.created_at || "",
+    },
+    repos: allRepos,
+    roomRepos: roomRepos.map(r => byFull[r.full_name]),
+    totalRepos: profile?.public_repos ?? allRepos.length,
+    listedRepos: allRepos.length,
+    includesPrivate,
+    feed: (events || []).map(e => ({ text: eventFeedLine(e), at: e.created_at }))
+      .filter(f => f.text).slice(0, 20),
+    requestsUsed, rateRemaining, fromCache,
+  };
+}
+
+// ~4 API requests anonymous: profile + repos (1-2 pages) + public events.
+// With a token belonging to the owner, private repos are included (+2).
+export async function fetchOwnerScan(owner, token, onProgress) {
+  const cacheKey = `clan3d.owner.${owner}`.toLowerCase();
+  if (!token) {
+    const cached = cacheGet(cacheKey);
+    if (cached) {
+      onProgress?.({ step: "cache", label: "Loaded owner from session cache (0 API requests)", requests: 0 });
+      return mapOwnerToClan({ ...cached, requestsUsed: 0, fromCache: true });
+    }
+  }
+  const client = makeClient(token, onProgress);
+  const step = (id, label) => onProgress?.({ step: id, label, requests: client.requests, rateRemaining: client.rateRemaining });
+  step("repo", `Reading ${owner} on GitHub…`);
+  let profile;
+  try {
+    profile = await client.gh(`/users/${encodeURIComponent(owner)}`);
+  } catch (e) {
+    if (/not found/i.test(e.message))
+      throw new Error(`GitHub user or organisation "${owner}" not found. Check the name, or open owner/repo for a single project.`);
+    throw e;
+  }
+  step("tree", `Listing ${profile.public_repos ?? ""} public repos…`);
+  let repos = await client.gh(
+    `/users/${encodeURIComponent(owner)}/repos?per_page=100&sort=pushed`, { optional: true }) || [];
+  if (repos.length === 100 && (profile.public_repos ?? 0) > 100) {
+    const page2 = await client.gh(
+      `/users/${encodeURIComponent(owner)}/repos?per_page=100&sort=pushed&page=2`, { optional: true });
+    if (page2?.length) repos = [...repos, ...page2];
+  }
+  let includesPrivate = false;
+  if (token) {
+    const me = await client.gh(`/user`, { optional: true });
+    if (me?.login?.toLowerCase() === owner.toLowerCase()) {
+      const mine = await client.gh(
+        `/user/repos?per_page=100&sort=pushed&affiliation=owner`, { optional: true });
+      if (mine?.length) { repos = mine; includesPrivate = mine.some(r => r.private); }
+    }
+  }
+  step("people", "Reading recent public activity…");
+  const events = await client.gh(
+    `/users/${encodeURIComponent(owner)}/events/public?per_page=30`, { optional: true }) || [];
+  step("done", `${repos.length} repos · office rooms from the most recently active`);
+  const data = { profile, repos, events, includesPrivate };
+  if (!token) cacheSet(cacheKey, data);
+  return mapOwnerToClan({ ...data, requestsUsed: client.requests, rateRemaining: client.rateRemaining });
+}
+
 export async function fetchRepoConfig(owner, repo, branch) {
   try {
     const ref = branch ? branch.split("/").map(encodeURIComponent).join("/") : "HEAD";

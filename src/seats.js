@@ -36,8 +36,9 @@ export const SEAT_CATALOGUE = [
   seat("canteen-t1-e", "canteen", -19.35, -7.9, -Math.PI / 2),
   seat("canteen-t2-w", "canteen", -18.45, -6.7, Math.PI / 2),
   seat("canteen-t2-e", "canteen", -16.55, -6.7, -Math.PI / 2),
-  seat("canteen-t3-w", "canteen", -16.65, -8.9, Math.PI / 2),
-  seat("canteen-t3-e", "canteen", -14.75, -8.9, -Math.PI / 2),
+  // table 3 shifted left (west) with the canteen door now on the right
+  seat("canteen-t3-w", "canteen", -20.55, -9.7, Math.PI / 2),
+  seat("canteen-t3-e", "canteen", -18.65, -9.7, -Math.PI / 2),
   // research / learning room: shared table, three chairs per side
   seat("research-n1", "research", -16.8, 8.85, Math.PI),
   seat("research-n2", "research", -18, 8.85, Math.PI),
@@ -53,10 +54,11 @@ export const SEAT_CATALOGUE = [
   seat("meeting-n1", "meeting", 23.89, -0.95, 0),
   seat("meeting-n2", "meeting", 24.89, -0.95, 0),
   seat("meeting-n3", "meeting", 25.89, -0.95, 0),
-  // lobby waiting sofa (3 cushions)
-  seat("lobby-sofa-1", "lobby", -17.03, 3.27, Math.PI),
-  seat("lobby-sofa-2", "lobby", -16.2, 3.27, Math.PI),
-  seat("lobby-sofa-3", "lobby", -15.37, 3.27, Math.PI),
+  // lobby waiting sofa (3 cushions), shifted east/narrowed so it
+  // never covers the research-room door gap x[-18.85,-17.15]
+  seat("lobby-sofa-1", "lobby", -16.3, 3.27, Math.PI),
+  seat("lobby-sofa-2", "lobby", -15.5, 3.27, Math.PI),
+  seat("lobby-sofa-3", "lobby", -14.7, 3.27, Math.PI),
 ];
 
 // Standing waiting spots (queue) — used only when every seat zone in the

@@ -271,10 +271,10 @@ export function startOffice(CFG) {
   box(scene, 36, 0.05, 2.7, mat(0x3d4a5c, 0.95), 4, 0.045, 0);
   box(scene, 36, 0.03, 0.12, mat(0xf5b93f, 0.9), 4, 0.085, -1.32);
   box(scene, 36, 0.03, 0.12, mat(0xf5b93f, 0.9), 4, 0.085, 1.32);
-  var lobbyRug = cyl(scene, 1.7, 1.7, 0.05, mat(0x44546a, 0.95), -16.2, 0.045, 2.6, 40);
-  cyl(scene, 1.42, 1.42, 0.05, mat(0x55677f, 0.95), -16.2, 0.095, 2.6, 40);
-  cyl(scene, 2.3, 2.3, 0.05, mat(0x44546a, 0.95), -18.2, 0.045, -1.6, 40);
-  cyl(scene, 1.95, 1.95, 0.05, mat(0x55677f, 0.95), -18.2, 0.095, -1.6, 40);
+  var lobbyRug = cyl(scene, 1.45, 1.45, 0.05, mat(0x44546a, 0.95), -15.5, 0.045, 2.6, 40);
+  cyl(scene, 1.2, 1.2, 0.05, mat(0x55677f, 0.95), -15.5, 0.095, 2.6, 40);
+  cyl(scene, 1.9, 1.9, 0.05, mat(0x44546a, 0.95), -19.7, 0.045, -1.85, 40);
+  cyl(scene, 1.6, 1.6, 0.05, mat(0x55677f, 0.95), -19.7, 0.095, -1.85, 40);
 
   /* ================= Walls ================= */
   var H = 3.4, T = 0.18;
@@ -378,13 +378,13 @@ export function startOffice(CFG) {
   [-5, 4, 13].forEach(function (x) { wall(x, -7, T, 10); wall(x, 7, T, 10); });
   /* lobby partition (opening z -2..2) */
   wall(-14, -7, T, 10); wall(-14, 7, T, 10);
-  /* canteen partition z=-4: door gap moved WEST (centre x=-20.45) so
-     the canteen route runs down the west lobby strip and never cuts
-     through the enlarged meeting room. Research partition z=4 keeps
-     its door gap at x=-18. */
-  wall(-21.65, -4, 0.7, T, WALL, 'partition');
-  wall(-16.8, -4, 5.6, T, WALL, 'partition');
-  lintel(-20.45, -4, 1.7, T);
+  /* canteen partition z=-4: door gap on the RIGHT (east) side of the
+     wall, centre x=-15.55 (gap x[-16.4,-14.7]); the north lobby sofa
+     and canteen tables shifted left (west) to keep it fully clear.
+     Research partition z=4 keeps its door gap at x=-18. */
+  wall(-19.2, -4, 5.6, T, WALL, 'partition');
+  wall(-14.35, -4, 0.7, T, WALL, 'partition');
+  lintel(-15.55, -4, 1.7, T);
   wall(-20.425, 4, 3.15, T, WALL, 'partition');
   wall(-15.575, 4, 3.15, T, WALL, 'partition');
   lintel(-18, 4, 1.7, T);
@@ -1768,7 +1768,7 @@ export function startOffice(CFG) {
     rbox(rd, 0.11, 0.045, 0.17, 0.02, mat(0x23272e, 0.55), 1.15, 1.19, -0.3);
     plant(rd, 0, 0.28, 0.36, 1.16);
     addCollider(-20.3, 2.6, 1.25, 2.9);
-    officeChair(g, -21.1, 3.35, Math.PI / 2, 0x374151); addCollider(-21.1, 3.35, 0.7, 0.7);
+    officeChair(g, -21.3, 3.5, Math.PI / 2, 0x374151); addCollider(-21.3, 3.5, 0.7, 0.7);
     /* Receptionist: elegant, professional, master at greetings.
        Seated behind the desk facing the entrance/lobby (east). */
     (function receptionist() {
@@ -1805,14 +1805,17 @@ export function startOffice(CFG) {
       box(g, 0.3, 0.05, 0.07, mat(0x2b3242, 0.5), -20.05, 1.26, 3.29);
       addCollider(RECEPTIONIST.x, RECEPTIONIST.z, 0.8, 0.8);
     })();
-    /* north waiting corner (meeting room moved east; lobby open again) */
-    sofa(g, -18.2, -2.85, 0, 0x44546a, 3.0); addCollider(-18.2, -2.85, 3.2, 1.1);
-    rbox(g, 1.4, 0.07, 0.75, 0.02, mat(OAK, 0.55), -18.2, 0.44, -1.85);
-    box(g, 1.15, 0.4, 0.5, mat(CHARCOAL, 0.6), -18.2, 0.2, -1.85); addCollider(-18.2, -1.85, 1.5, 0.85);
-    plant(g, -21.3, -3.35, 1.15); addCollider(-21.3, -3.35, 0.6, 0.6);
-    plant(g, -19.7, 3.45, 1.05); addCollider(-19.7, 3.45, 0.6, 0.6);
-    /* waiting sofas in the centre lobby */
-    sofa(g, -16.2, 3.35, Math.PI, 0x44546a, 3.0); addCollider(-16.2, 3.35, 3.2, 1.1);
+    /* north waiting corner: sofa + coffee table shifted LEFT (west)
+       so the canteen door on the right side of its wall stays clear */
+    sofa(g, -19.7, -2.85, 0, 0x44546a, 2.6); addCollider(-19.7, -2.85, 2.8, 1.1);
+    rbox(g, 1.4, 0.07, 0.75, 0.02, mat(OAK, 0.55), -19.7, 0.44, -1.8);
+    box(g, 1.15, 0.4, 0.5, mat(CHARCOAL, 0.6), -19.7, 0.2, -1.8); addCollider(-19.7, -1.8, 1.5, 0.85);
+    plant(g, -21.55, -3.5, 1.0); addCollider(-21.55, -3.5, 0.6, 0.6);
+    plant(g, -19.35, 3.55, 0.9); addCollider(-19.35, 3.55, 0.5, 0.5);
+    /* south waiting sofa outside the research room: shifted east and
+       narrowed (x[-16.8,-14.2]) so it never covers the research door
+       gap x[-18.85,-17.15], its swing or the entry path */
+    sofa(g, -15.5, 3.35, Math.PI, 0x44546a, 2.4); addCollider(-15.5, 3.35, 2.6, 1.1);
     /* ===== Meeting Room (east wing, fully enclosed, animated door) =====
        Moved out of reception (restored original) to a new wing at the
        hallway end. Interior x[22.49,27.29] (4.8m) z[-2.11,2.11]
@@ -1900,13 +1903,13 @@ export function startOffice(CFG) {
        the rest, swinging into their room */
     (function sideDoors() {
       var glassM2 = new THREE.MeshLambertMaterial({ color: 0xbfe0f2, transparent: true, opacity: 0.32, side: THREE.DoubleSide });
-      [[-21.3, -20.95, -4], [-19.95, -19.6, -4],
+      [[-16.4, -16.05, -4], [-15.05, -14.7, -4],
        [-18.85, -18.5, 4], [-17.5, -17.15, 4]].forEach(function (seg) {
         var wdt = seg[1] - seg[0], cx = (seg[0] + seg[1]) / 2;
         var gp = plane(g, wdt, 2.42, glassM2, cx, 1.21, seg[2]); gp.userData.topKeep = true;
         addCollider(cx, seg[2], wdt, 0.16);
       });
-      animatedDoor('canteen', -19.95, -4, 1.0, -1.75, OAK);
+      animatedDoor('canteen', -15.05, -4, 1.0, -1.75, OAK); /* centre x=-15.55, right side of wall */
       animatedDoor('research', -17.5, 4, 1.0, 1.75, OAK);
     })();
     /* ===== ALL room doors animated (same system as meeting room) =====
@@ -1951,8 +1954,8 @@ export function startOffice(CFG) {
       animatedDoor('entrance-b', -22, -1.1, 1.1, 1.6, OAK,
         { baseRy: Math.PI / 2, cx: -22, cz: -0.55, glass: true, trigger: 1.9 });
     })();
-    rbox(g, 1.4, 0.07, 0.75, 0.02, mat(OAK, 0.55), -16.2, 0.44, 2.15);
-    box(g, 1.15, 0.4, 0.5, mat(CHARCOAL, 0.6), -16.2, 0.2, 2.15); addCollider(-16.2, 2.15, 1.5, 0.85);
+    rbox(g, 1.4, 0.07, 0.75, 0.02, mat(OAK, 0.55), -15.5, 0.44, 2.15);
+    box(g, 1.15, 0.4, 0.5, mat(CHARCOAL, 0.6), -15.5, 0.2, 2.15); addCollider(-15.5, 2.15, 1.5, 0.85);
     plant(g, -21.2, -10.9, 1.25); addCollider(-21.2, -10.9, 0.65, 0.65);
     plant(g, -15.1, 10.9, 1.1); addCollider(-15.1, 10.9, 0.6, 0.6);
     plant(g, -15.1, -10.9, 1.1); addCollider(-15.1, -10.9, 0.6, 0.6);
@@ -2057,7 +2060,7 @@ export function startOffice(CFG) {
     });
     wallScreen(g, 3.34, 1.7, texMat(menuTex, true), -0.9, 2.18, -3.82, 0, false);
     /* round tables + chairs + pendants */
-    [[-2.3, 0.1], [0.5, 1.3], [2.3, -0.9]].forEach(function (tp, ti) {
+    [[-2.3, 0.1], [0.5, 1.3], [-1.6, -1.7]] /* table 3 shifted left, door lane east stays clear */.forEach(function (tp, ti) {
       cyl(g, 0.62, 0.62, 0.06, mat(WHITE, 0.45), tp[0], 0.74, tp[1], 24);
       cyl(g, 0.05, 0.07, 0.72, mat(CHARCOAL, 0.5, 0.5), tp[0], 0.37, tp[1]);
       cyl(g, 0.3, 0.34, 0.04, mat(CHARCOAL, 0.5), tp[0], 0.02, tp[1], 20);
@@ -2072,7 +2075,7 @@ export function startOffice(CFG) {
     plant(g, -3.5, 3.4, 1.0); addCollider(-21.5, -4.6, 0.6, 0.6);
     cameraUnit(g, 3.5, 2.85, 3.5, Math.atan2(-3.5, -7), 'CAM \u00b7 Canteen');
     roomTopSign(g, 'Canteen', 'Vending machine', '#e0a458', -2.7, 2.55, 3.1, null, 5.6);
-    plane(scene, 2.2, 0.56, signPlane('Canteen', 'Tea \u00b7 Snacks', '#c2703d', 2.2, 0.56), -20.45, 2.62, -3.86, 0);
+    plane(scene, 2.2, 0.56, signPlane('Canteen', 'Tea \u00b7 Snacks', '#c2703d', 2.2, 0.56), -15.55, 2.62, -3.86, 0);
   })();
 
   /* ================= Research room ================= */
@@ -2176,7 +2179,7 @@ export function startOffice(CFG) {
                  {x1:-38,x2:48,z1:-17,z2:-15.8}, {x1:-38,x2:48,z1:-25.2,z2:-24},
                  {x1:-31,x2:-29.8,z1:-24,z2:23}, {x1:-39.2,x2:-38,z1:-24,z2:23},
                  {x1:39.8,x2:41,z1:-24,z2:23}, {x1:48,x2:49.2,z1:-24,z2:23} ],
-    plots: [ {n:'ViHQ',x1:-29.8,x2:39.8,z1:-15.8,z2:14.8},
+    plots: [ {n:'HQ',x1:-29.8,x2:39.8,z1:-15.8,z2:14.8},
              {n:'park',x1:-29.5,x2:-8.5,z1:25,z2:42},
              {n:'towerN1',x1:-26.5,x2:-7.5,z1:-42.5,z2:-26.5},
              {n:'towerN2',x1:-6,x2:14,z1:-43,z2:-27},
@@ -2192,7 +2195,9 @@ export function startOffice(CFG) {
     bays: [], heights: { ground:-0.30, plot:-0.22, road:-0.16, parking:-0.14,
       footpath:-0.10, marking:-0.11, floor:0.02, rug:0.07 }
   };
-  for (var bi = 0; bi < 6; bi++) CITY.bays.push({ x1:30, x2:39, z1:-10.5 + bi * 3.5, z2:-7 + bi * 3.5 });
+  /* parking half/half: 3 bays west (left), 3 east (right), owner west */
+  [-10.1, -6.9, -3.7].forEach(function (cz) { CITY.bays.push({ x1:-29.3, x2:-24.3, z1:cz - 1.6, z2:cz + 1.6 }); });
+  [-3.2, 0, 3.2].forEach(function (cz) { CITY.bays.push({ x1:30, x2:39, z1:cz - 1.6, z2:cz + 1.6 }); });
   CITY.bays.push({ x1:-29, x2:-24.5, z1:5.4, z2:9.0 }); /* owner bay */
   function rectsOverlap(a, b) { return a.x1 < b.x2 && b.x1 < a.x2 && a.z1 < b.z2 && b.z1 < a.z2; }
   window.__cityPlanCheck = function () {
@@ -2241,17 +2246,19 @@ export function startOffice(CFG) {
     box(scene, 0.12, 1.15, 2.9, mat(TRIM, 0.5), -24.6, 1.75, 3.6);
     plane(scene, 2.75, 1.05, texMat(hqTex, true), -24.68, 1.75, 3.6, -Math.PI / 2);
     plane(scene, 3.4, 1.3, texMat(hqTex, true), -22.16, 2.9, 0, -Math.PI / 2);
-    /* parking bays east + street edge south */
+    /* parking split half/half: 3 marked bays west (left of entrance)
+       + 3 east (right, clear of the meeting wing) + street edge south */
     var parkTex = canvasTex(512, 1024, function (ctx, w, h) {
       ctx.fillStyle = '#3c434c'; ctx.fillRect(0, 0, w, h);
       ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 7;
-      for (var i = 0; i <= 6; i++) {
-        ctx.beginPath(); ctx.moveTo(30, 30 + i * 160); ctx.lineTo(w - 30, 30 + i * 160); ctx.stroke();
+      for (var i = 0; i <= 3; i++) {
+        ctx.beginPath(); ctx.moveTo(30, 30 + i * 321); ctx.lineTo(w - 30, 30 + i * 321); ctx.stroke();
       }
       ctx.beginPath(); ctx.moveTo(30, 30); ctx.lineTo(30, h - 30); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(w - 30, 30); ctx.lineTo(w - 30, h - 30); ctx.stroke();
     });
-    box(scene, 9, 0.06, 21, new THREE.MeshLambertMaterial({ map: parkTex }), 34.5, -0.17, 0);
+    box(scene, 9, 0.06, 9.6, new THREE.MeshLambertMaterial({ map: parkTex }), 34.5, -0.17, 0); /* east lot x[30,39] z[-4.8,4.8] */
+    box(scene, 5, 0.06, 9.6, new THREE.MeshLambertMaterial({ map: parkTex }), -26.8, -0.17, -6.9); /* west lot x[-29.3,-24.3] z[-11.7,-2.1] */
     var streetTex = canvasTex(1024, 128, function (ctx, w, h) {
       ctx.fillStyle = '#343a42'; ctx.fillRect(0, 0, w, h);
       ctx.fillStyle = '#f5d76e';
@@ -2284,7 +2291,7 @@ export function startOffice(CFG) {
       });
       return g;
     }
-    [[-27, -9, 1.1], [-27, 12.2, 0.9], [-15, -14.9, 1.15], [-3, -14.9, 1.0], [9, -14.9, 1.1],
+    [[-23.5, -14.9, 1.0], [-27, 12.2, 0.9], [-15, -14.9, 1.15], [-3, -14.9, 1.0], [9, -14.9, 1.1],
      [20, -14.9, 1.0], [-15, 13.8, 0.85], [2, 13.8, 0.9], [16, 13.8, 0.85], [26, -13.2, 1.0], [26, 13.2, 0.95],
      [-28.5, -13.5, 0.95], [37.5, -13.2, 0.9], [37.5, 13.2, 0.9]
     ].forEach(function (t) { tree(t[0], t[1], t[2]); });
@@ -2346,13 +2353,17 @@ export function startOffice(CFG) {
           axis: lane.axis, min: lane.min, max: lane.max });
       }
     });
-    /* parked cars: one bay per project agent */
-    var bayNames = AGENTS.map(function (a) { return a.project; });
+    /* parked cars: half in the west (left) bays, half in the east
+       (right) bays; owner/director reserved bay stays west by the door */
+    var bayNames = AGENTS.map(function (a) { return a.project; }).slice(0, 6);
+    var westSlots = [-10.1, -6.9, -3.7], eastSlots = [-3.2, 0, 3.2];
+    var westCount = Math.ceil(bayNames.length / 2);
     bayNames.forEach(function (name, i) {
-      var z = -8.75 + i * 3.5;
+      var west = i < westCount;
+      var z = west ? westSlots[i] : eastSlots[i - westCount];
       var car = makeCar(trafficColors[(i * 3) % trafficColors.length], i % 2 === 0, false);
-      car.position.set(34.5, -0.14, z);
-      car.rotation.y = Math.PI;
+      car.position.set(west ? -26.8 : 34.5, -0.14, z);
+      car.rotation.y = west ? 0 : Math.PI;
       scene.add(car);
       var labelTex = canvasTex(420, 96, function (ctx, w, h) {
         ctx.fillStyle = 'rgba(10,14,20,0.88)'; ctx.fillRect(0, 0, w, h);
@@ -2360,9 +2371,10 @@ export function startOffice(CFG) {
         ctx.fillStyle = '#ffffff'; ctx.font = '700 40px Arial'; ctx.textAlign = 'center';
         ctx.fillText(name, w / 2, 62); ctx.textAlign = 'left';
       });
-      var sign = plane(scene, 2.5, 0.57, texMat(labelTex, false), 30.55, 0.55, z, -Math.PI / 2);
+      var signX = west ? -24.05 : 30.55;
+      var sign = plane(scene, 2.5, 0.57, texMat(labelTex, false), signX, 0.55, z, west ? Math.PI / 2 : -Math.PI / 2);
       sign.rotation.x = -0.18;
-      cyl(scene, 0.035, 0.035, 0.55, mat(CHARCOAL, 0.5, 0.5), 30.6, 0.12, z);
+      cyl(scene, 0.035, 0.035, 0.55, mat(CHARCOAL, 0.5, 0.5), west ? -24.1 : 30.6, 0.12, z);
     });
     /* Owner premium car in the reserved bay near the entrance */
     box(scene, 4.5, 0.06, 3.6, mat(0x3c434c, 0.95), -26.75, -0.17, 7.2);
@@ -2526,7 +2538,7 @@ export function startOffice(CFG) {
      [-24, 30.5, 0.85], [-14, 36.5, 0.9], [-24, 36.5, 0.9], [-14, 30.5, 0.85]
     ].forEach(function (t) { tree(t[0], t[1], t[2]); });
     /* hedges along HQ plot edges */
-    [[0, 14.55, 42, 0.5], [-24.6, -8.5, 0.5, 7], [-24.6, 11.8, 0.5, 4.4]].forEach(function (hg) {
+    [[0, 14.55, 42, 0.5], [-24.6, 11.8, 0.5, 4.4]] /* west hedge removed: parking frontage */.forEach(function (hg) {
       rbox(scene, hg[2], 0.55, hg[3], 0.18, mat(0x357a40, 0.95), hg[0], 0.12, hg[1]);
     });
     /* entrance canopy over the west lobby door */
@@ -3881,8 +3893,11 @@ export function startOffice(CFG) {
     if (!an) return [{ x: a.cx, z: 0 }];
     var pos = agentWorldPos(an), home = homeWorld(a);
     if (Math.hypot(pos.x - home.x, pos.z - home.z) < 0.4) return deskExitPath(a).slice(1);
-    if (an.activity === 'canteen') return [{ x: -20.45, z: -4.7 }, { x: -20.45, z: 1.15 },
-      { x: -16.2, z: 1.55 }, { x: -14, z: 0 }];
+    if (an.activity === 'canteen') {
+      var lane = pos.z < -8.5 ? (pos.x < -19.6 ? [{ x: -21.55, z: -9.7 }, { x: -21.55, z: -5.6 }]
+        : [{ x: -18.9, z: -9.7 }, { x: -18.9, z: -5.6 }]) : [{ x: pos.x, z: -5.6 }];
+      return lane.concat([{ x: -15.55, z: -5.6 }, { x: -15.55, z: 0 }, { x: -14, z: 0 }]);
+    }
     if (an.activity === 'research') return [{ x: -15.6, z: 5.8 }, { x: -18, z: 5.2 },
       { x: -18, z: 2.7 }, { x: -16.2, z: 1.55 }, { x: -14, z: 0 }];
     if (an.activity === 'meeting') {
@@ -3907,9 +3922,14 @@ export function startOffice(CFG) {
       return [{ x: 8.5, z: 0 }, { x: 6.1, z: 2.7 }, { x: 6.1, z: 8.75 }, { x: seat.x, z: 8.75 }, end];
     }
     if (zone === 'canteen') {
-      var behind = { x: seat.x - Math.sin(seat.yaw) * 1.05, z: seat.z - Math.cos(seat.yaw) * 1.05 };
-      return [{ x: -14, z: 0 }, { x: -16.2, z: 1.55 }, { x: -20.45, z: 1.15 },
-              { x: -20.45, z: -4.7 }, { x: -20.45, z: -6.2 }, behind, end];
+      /* in through the right-side door, west along the clear z=-5.6
+         lane, then to the seat without crossing any table */
+      var approach = seat.z < -8.5
+        ? (seat.x < -19.6 ? [{ x: -21.55, z: -5.6 }, { x: -21.55, z: -9.7 }]
+                          : [{ x: -18.9, z: -5.6 }, { x: -18.9, z: -9.7 }])
+        : [{ x: seat.x, z: -5.6 }];
+      return [{ x: -14, z: 0 }, { x: -15.55, z: 0 }, { x: -15.55, z: -5.6 }]
+        .concat(approach, [end]);
     }
     if (zone === 'research')
       return [{ x: -14, z: 0 }, { x: -16.2, z: 1.55 }, { x: -18, z: 2.7 }, { x: -18, z: 5.2 },
@@ -3922,8 +3942,8 @@ export function startOffice(CFG) {
               { x: seat.x, z: laneZ }, end];
     }
     /* lobby sofa: around the coffee table, never through it */
-    var aroundX = seat.x < -16.2 ? -17.6 : -14.8;
-    return [{ x: -14, z: 0 }, { x: -16.2, z: 1.55 }, { x: aroundX, z: 1.55 },
+    var aroundX = seat.x < -15.5 ? -17.0 : -14.45;
+    return [{ x: -14, z: 0 }, { x: -15.5, z: 1.35 }, { x: aroundX, z: 1.35 },
             { x: aroundX, z: 2.6 }, end];
   }
   var ZONE_LABEL = { gaming: 'Rest room', canteen: 'Canteen', research: 'Research room',

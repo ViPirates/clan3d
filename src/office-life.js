@@ -424,7 +424,7 @@ export const DOOR_CATALOGUE = [
   ...[-9.5, -0.5, 8.5, 17.5].map((cx) => ({ name: `room-n${cx}`, kind: "room", cx, z: -2 })),
   ...[-9.5, -0.5, 8.5, 17.5].map((cx) => ({ name: `room-s${cx}`, kind: "room", cx, z: 2 })),
   { name: "meeting", kind: "side", cx: 22.4, z: 0 },
-  { name: "canteen", kind: "side", cx: -20.45, z: -4 },
+  { name: "canteen", kind: "side", cx: -15.55, z: -4 },
   { name: "research", kind: "side", cx: -18, z: 4 },
   { name: "lobby-a", kind: "lobby", cx: -14, z: 0.5 },
   { name: "lobby-b", kind: "lobby", cx: -14, z: -0.5 },
@@ -441,7 +441,8 @@ export function officePlanIssues(plan = OFFICE_PLAN) {
     ownerCarBay: { minX: -29, maxX: -24.5, minZ: 5.4, maxZ: 9.0 },
     westRoad: { minX: -38, maxX: -31, minZ: -24, maxZ: 23 },
     entrancePath: { minX: -29.8, maxX: -22.2, minZ: -1.7, maxZ: 1.7 },
-    parking: { minX: 30, maxX: 39, minZ: -10.5, maxZ: 10.5 },
+    parkingEast: { minX: 30, maxX: 39, minZ: -4.8, maxZ: 4.8 },
+    parkingWest: { minX: -29.3, maxX: -24.3, minZ: -11.7, maxZ: -2.1 },
     eastRoad: { minX: 41, maxX: 48, minZ: -24, maxZ: 23 },
     eastFootpath: { minX: 39.8, maxX: 41, minZ: -24, maxZ: 23 },
   };
@@ -450,6 +451,143 @@ export function officePlanIssues(plan = OFFICE_PLAN) {
     if (overlap(plan.mainBlock, rect)) issues.push(`mainBlock overlaps ${name}`);
   }
   if (overlap(plan.meetingWing, plan.reception)) issues.push("meetingWing overlaps reception");
+  return issues;
+}
+
+
+// ---- Layout refinement: centred doors, split parking, zero overlap ----
+// Door geometry (hinge, closed panel direction, signed swing) mirrors
+// the engine exactly, so swing clearance is provable in Node tests.
+export const LAYOUT = {
+  // Main corridor (lobby<->hallway) double door: opening z[-2,2] on
+  // x=-14, leaves centred z=-0.5/+0.5 -> combined centre z=0, exactly
+  // on the hallway/entrance axis (entrance also z=0).
+  corridorDoor: { x: -14, centreZ: 0, opening: [-2, 2], leaves: [-0.5, 0.5] },
+  // Meeting door: wall z[-2.11,2.11], leaf centre z=0 -> centred.
+  meetingDoor: { x: 22.4, centreZ: 0, wall: [-2.11, 2.11] },
+  // Canteen door moved from the LEFT (west, cx=-20.45) to the RIGHT
+  // (east) side of its z=-4 wall: gap x[-16.4,-14.7], centre -15.55.
+  canteenDoor: { cx: -15.55, z: -4, gap: [-16.4, -14.7], wasCx: -20.45 },
+  researchDoor: { cx: -18, z: 4, gap: [-18.85, -17.15] },
+  // Lobby sofas: north sofa shifted LEFT (west) clear of the new
+  // canteen door; south sofa shifted east + narrowed clear of the
+  // research door gap and its swing/entry path.
+  northSofa: { cx: -19.7, cz: -2.85, w: 2.8, d: 1.1, wasCx: -18.2 },
+  southSofa: { cx: -15.5, cz: 3.35, w: 2.6, d: 1.1, wasCx: -16.2 },
+};
+const doorGeo = (name, hx, hz, width, dirX, dirZ, openAngle) =>
+  ({ name, hinge: { x: hx, z: hz }, width, dir: { x: dirX, z: dirZ }, openAngle });
+export const DOOR_GEOMETRY = [
+  ...[-9.5, -0.5, 8.5, 17.5].flatMap((cx) => [
+    doorGeo(`room-n${cx}`, cx + 0.5, -2, 1.0, -1, 0, -1.75),
+    doorGeo(`room-s${cx}`, cx + 0.5, 2, 1.0, -1, 0, 1.75),
+  ]),
+  doorGeo("meeting", 22.4, 0.5, 1.0, 0, -1, -1.6),
+  doorGeo("canteen", -15.05, -4, 1.0, -1, 0, -1.75),
+  doorGeo("research", -17.5, 4, 1.0, -1, 0, 1.75),
+  doorGeo("lobby-a", -14, 1.0, 1.0, 0, -1, 1.6),
+  doorGeo("lobby-b", -14, -1.0, 1.0, 0, 1, -1.6),
+  doorGeo("entrance-a", -22, 1.1, 1.1, 0, -1, -1.6),
+  doorGeo("entrance-b", -22, -1.1, 1.1, 0, 1, 1.6),
+];
+// Bounding box of the swept panel sector (hinge + tip arc sampled).
+export function doorSwingRect(door) {
+  let minX = door.hinge.x, maxX = door.hinge.x, minZ = door.hinge.z, maxZ = door.hinge.z;
+  for (let i = 0; i <= 24; i++) {
+    const a = door.openAngle * i / 24;
+    const cos = Math.cos(a), sin = Math.sin(a);
+    // Ry(a) applied to the closed panel direction
+    const dx = door.dir.x * cos + door.dir.z * sin;
+    const dz = -door.dir.x * sin + door.dir.z * cos;
+    const tx = door.hinge.x + dx * door.width, tz = door.hinge.z + dz * door.width;
+    minX = Math.min(minX, tx); maxX = Math.max(maxX, tx);
+    minZ = Math.min(minZ, tz); maxZ = Math.max(maxZ, tz);
+  }
+  return { minX, maxX, minZ, maxZ };
+}
+const rect = (name, cx, cz, w, d) =>
+  ({ name, minX: cx - w / 2, maxX: cx + w / 2, minZ: cz - d / 2, maxZ: cz + d / 2 });
+// Every free-standing furniture footprint near a door / in the lobby,
+// canteen, research and meeting rooms (world metres, engine-matched).
+export const FURNITURE_RECTS = [
+  rect("receptionDesk", -20.3, 2.6, 0.95, 2.6),
+  rect("receptionChair", -21.3, 3.5, 0.7, 0.7),
+  rect("northSofa", -19.7, -2.85, 2.8, 1.1),
+  rect("northCoffeeTable", -19.7, -1.8, 1.5, 0.85),
+  rect("northPlant", -21.55, -3.5, 0.6, 0.6),
+  rect("southSofa", -15.5, 3.35, 2.6, 1.1),
+  rect("southCoffeeTable", -15.5, 2.15, 1.5, 0.85),
+  rect("southPlant", -19.35, 3.55, 0.5, 0.5),
+  rect("canteenCounter", -18.9, -11.35, 5.0, 1.05),
+  rect("vendingMachine", -14.58, -10.5, 0.85, 1.2),
+  rect("canteenTable1", -20.3, -7.9, 1.15, 1.15),
+  rect("canteenTable2", -17.5, -6.7, 1.15, 1.15),
+  rect("canteenTable3", -19.6, -9.7, 1.15, 1.15),
+  rect("canteenPlant", -21.5, -4.6, 0.6, 0.6),
+  rect("researchTable", -18, 7.7, 3.7, 1.85),
+  rect("researchShelfW", -20.7, 11.62, 1.7, 0.6),
+  rect("researchShelfE", -15.3, 11.62, 1.7, 0.6),
+  rect("researchPlant", -14.55, 4.6, 0.6, 0.6),
+  rect("meetingTable", 24.89, 0, 2.9, 1.4),
+  rect("meetingCredenza", 23.3, 1.82, 1.6, 0.55),
+  rect("meetingPlant", 26.85, -1.7, 0.55, 0.55),
+  ...[23.89, 24.89, 25.89].flatMap((x) => [
+    rect(`meetingChairS${x}`, x, 0.95, 0.5, 0.5),
+    rect(`meetingChairN${x}`, x, -0.95, 0.5, 0.5)]),
+  rect("hallPlantE1", 20.9, -1.25, 0.55, 0.55),
+  rect("hallPlantE2", 20.9, 1.25, 0.55, 0.55),
+  rect("hallPlantW1", -13.2, -1.3, 0.5, 0.5),
+  rect("hallPlantW2", -13.2, 1.3, 0.5, 0.5),
+];
+// Parking split half/half: 3 marked agent bays WEST (left of the
+// entrance, north side) + 3 EAST (right, clear of the meeting wing),
+// plus the owner/director reserved bay west near the entrance.
+export const PARKING_BAYS = [
+  ...[-10.1, -6.9, -3.7].map((cz, i) => ({ name: `west-${i + 1}`, side: "west", ...rect(`west-${i + 1}`, -26.8, cz, 5.0, 3.2) })),
+  ...[-3.2, 0, 3.2].map((cz, i) => ({ name: `east-${i + 1}`, side: "east", ...rect(`east-${i + 1}`, 34.5, cz, 9.0, 3.2) })),
+  { name: "owner", side: "west", reserved: true, ...rect("owner", -26.75, 7.2, 4.5, 3.6) },
+];
+// Global zero-overlap audit: furniture vs furniture, furniture and
+// seats vs EVERY door swing arc, parking vs building/path/roads/
+// footpaths/signs/trees. Returns [] when the layout is clean.
+export function layoutAuditIssues(seats = []) {
+  const issues = [];
+  const hit = (a, b) => a.minX < b.maxX - 1e-9 && b.minX < a.maxX - 1e-9 &&
+    a.minZ < b.maxZ - 1e-9 && b.minZ < a.maxZ - 1e-9;
+  for (let i = 0; i < FURNITURE_RECTS.length; i++)
+    for (let j = i + 1; j < FURNITURE_RECTS.length; j++)
+      if (hit(FURNITURE_RECTS[i], FURNITURE_RECTS[j]))
+        issues.push(`${FURNITURE_RECTS[i].name} overlaps ${FURNITURE_RECTS[j].name}`);
+  for (const door of DOOR_GEOMETRY) {
+    const swing = doorSwingRect(door);
+    for (const f of FURNITURE_RECTS)
+      if (hit(f, swing)) issues.push(`${f.name} in ${door.name} door swing`);
+    for (const s of seats)
+      if (hit(rect(s.id, s.x, s.z, 0.6, 0.6), swing))
+        issues.push(`seat ${s.id} in ${door.name} door swing`);
+  }
+  const obstacles = {
+    mainBlock: OFFICE_PLAN.mainBlock, meetingWing: OFFICE_PLAN.meetingWing,
+    entrancePath: { minX: -28, maxX: -22.8, minZ: -1.7, maxZ: 1.7 },
+    westRoad: { minX: -38, maxX: -31, minZ: -24, maxZ: 23 },
+    eastRoad: { minX: 41, maxX: 48, minZ: -24, maxZ: 23 },
+    westFootpath: { minX: -31, maxX: -29.8, minZ: -24, maxZ: 23 },
+    eastFootpath: { minX: 39.8, maxX: 41, minZ: -24, maxZ: 23 },
+    hqSign: rect("hqSign", -24.6, 3.6, 0.3, 2.9),
+    ownerSign: rect("ownerSign", -26.75, 9.55, 3.6, 0.3),
+  };
+  for (let i = 0; i < PARKING_BAYS.length; i++) {
+    for (let j = i + 1; j < PARKING_BAYS.length; j++)
+      if (hit(PARKING_BAYS[i], PARKING_BAYS[j]))
+        issues.push(`bay ${PARKING_BAYS[i].name} overlaps bay ${PARKING_BAYS[j].name}`);
+    for (const [name, o] of Object.entries(obstacles))
+      if (hit(PARKING_BAYS[i], o)) issues.push(`bay ${PARKING_BAYS[i].name} overlaps ${name}`);
+  }
+  // Sofas must not cover the canteen/research door gaps or entry lanes.
+  const north = FURNITURE_RECTS.find((f) => f.name === "northSofa");
+  const south = FURNITURE_RECTS.find((f) => f.name === "southSofa");
+  if (north.maxX > LAYOUT.canteenDoor.gap[0] - 0.5) issues.push("northSofa covers canteen door");
+  if (south.minX < LAYOUT.researchDoor.gap[1] + 0.3) issues.push("southSofa covers research door");
   return issues;
 }
 

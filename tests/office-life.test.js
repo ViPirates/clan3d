@@ -5,7 +5,9 @@ import { speechLines, tourReply, tourStops, cctvFrame, frameIsPacked,
   withCctvUnitsHidden, followCamPose, clampFollowPos,
   MEETING_ROOM_PLAN, meetingWalkways, createDoorState,
   AGENT_HEIGHT_TOP, TOP_WALL_HEIGHT, TOP_DOOR_HEIGHT, OFFICE_PLAN,
-  receptionArea, DOOR_CATALOGUE, officePlanIssues } from "../src/office-life.js";
+  receptionArea, DOOR_CATALOGUE, officePlanIssues, LAYOUT, DOOR_GEOMETRY,
+  doorSwingRect, FURNITURE_RECTS, PARKING_BAYS, layoutAuditIssues } from "../src/office-life.js";
+import { SEAT_CATALOGUE, WAITING_SPOTS } from "../src/seats.js";
 import { applyEvent } from "../src/events.js";
 
 const SLOTS = [{ side: -1, cx: -9.5 }, { side: -1, cx: -0.5 }, { side: -1, cx: 8.5 },
@@ -285,4 +287,53 @@ test("windows: real openings, inside/outside aligned, no overlaps", async () => 
     assert.ok(o.w >= 1.2 && o.h >= 1.7, `${o.wall}@${o.at} size`);
     assert.ok(o.y - o.h / 2 >= 0.8, "sill above desk height band");
   }
+});
+
+test("layout: main corridor + meeting doors are exactly centred", () => {
+  const c = LAYOUT.corridorDoor;
+  assert.equal((c.opening[0] + c.opening[1]) / 2, 0); // opening z[-2,2]
+  assert.equal((c.leaves[0] + c.leaves[1]) / 2, c.centreZ);
+  assert.equal(c.centreZ, 0); // hallway + entrance axis
+  const m = LAYOUT.meetingDoor;
+  assert.equal((m.wall[0] + m.wall[1]) / 2, m.centreZ);
+  assert.equal(MEETING_ROOM_PLAN.door.z, 0);
+  const cat = Object.fromEntries(DOOR_CATALOGUE.map((d) => [d.name, d]));
+  assert.equal((cat["lobby-a"].z + cat["lobby-b"].z) / 2, 0);
+  assert.equal(cat.meeting.z, 0);
+});
+
+test("layout: canteen door on right of wall, sofas shifted clear", () => {
+  assert.equal(LAYOUT.canteenDoor.cx, -15.55);
+  assert.ok(LAYOUT.canteenDoor.cx > -18, "east/right of canteen centre");
+  assert.equal(DOOR_CATALOGUE.find((d) => d.name === "canteen").cx, -15.55);
+  const north = FURNITURE_RECTS.find((f) => f.name === "northSofa");
+  const south = FURNITURE_RECTS.find((f) => f.name === "southSofa");
+  assert.ok(north.maxX < LAYOUT.canteenDoor.gap[0] - 0.5, "north sofa left of canteen door");
+  assert.ok(south.minX > LAYOUT.researchDoor.gap[1] + 0.3, "south sofa clear of research door");
+  // canteen table 3 + its seats shifted left with the furniture
+  const t3 = SEAT_CATALOGUE.filter((x) => x.id.startsWith("canteen-t3"));
+  assert.ok(t3.every((x) => x.x < -18));
+  const lobby = SEAT_CATALOGUE.filter((x) => x.zone === "lobby");
+  assert.ok(Math.min(...lobby.map((x) => x.x)) > LAYOUT.researchDoor.gap[1]);
+});
+
+test("layout: parking split half west / half east + owner reserved", () => {
+  const agent = PARKING_BAYS.filter((b) => !b.reserved);
+  assert.equal(agent.filter((b) => b.side === "west").length, 3);
+  assert.equal(agent.filter((b) => b.side === "east").length, 3);
+  const owner = PARKING_BAYS.find((b) => b.reserved);
+  assert.equal(owner.side, "west"); // nearest the entrance
+  for (const b of PARKING_BAYS) {
+    assert.ok(b.maxX - b.minX >= 4.5 && b.maxZ - b.minZ >= 3.19, b.name);
+  }
+});
+
+test("layout: zero overlap — furniture, seats, all 15 door swings, parking", () => {
+  assert.equal(DOOR_GEOMETRY.length, 15);
+  for (const d of DOOR_GEOMETRY) {
+    const r = doorSwingRect(d);
+    assert.ok(r.maxX > r.minX && r.maxZ > r.minZ, d.name);
+  }
+  assert.deepEqual(layoutAuditIssues([...SEAT_CATALOGUE, ...WAITING_SPOTS]), []);
+  assert.deepEqual(officePlanIssues(), []);
 });

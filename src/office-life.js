@@ -135,6 +135,70 @@ export function cctvFrame(kind, slot) {
     bounds: { minX: -14, maxX: 22, minZ: -2, maxZ: 2 } };
 }
 
+// CCTV self-view fix: a feed must never render any CCTV camera unit
+// (body, mount, blinking red dot, CAM label) — the feed camera sits
+// centimetres from its own unit, so the black body + red dot kept
+// drifting into frame as a red/black dot. Hide every unit for the
+// duration of the feed render, restore visibility afterwards (even
+// on error). Units stay visible in normal top/walk views.
+export function withCctvUnitsHidden(units, renderFn) {
+  const saved = (units || []).map(u => [u, u.visible]);
+  for (const [u] of saved) u.visible = false;
+  try {
+    return renderFn();
+  } finally {
+    for (const [u, v] of saved) u.visible = v;
+  }
+}
+
+// Director-tour follow camera (walk view): third-person pose
+// behind/above the director. Facing convention: yaw 0 = +z,
+// facing = (sin yaw, cos yaw). During a room stop (ask/reply/thanks)
+// the pose swings to the side and looks at the midpoint between
+// director and agent so the conversation is framed. yawOffset /
+// pitchOffset come from the user dragging to look around while
+// following; they orbit the camera around the director.
+export function followCamPose(director, facingYaw, opts = {}) {
+  const phase = opts.phase || "walking";
+  const atStop = phase === "ask" || phase === "reply" || phase === "thanks";
+  const yaw = facingYaw + (opts.yawOffset || 0);
+  const fx = Math.sin(yaw), fz = Math.cos(yaw);
+  const back = atStop ? 3.9 : 3.7;
+  const side = atStop ? 1.5 : 0.55;
+  const height = (atStop ? 2.75 : 2.7) + (opts.pitchOffset || 0);
+  // right vector of the (offset) facing direction
+  const rx = fz, rz = -fx;
+  const pos = {
+    x: director.x - fx * back + rx * side,
+    y: Math.max(1.7, Math.min(3.1, height)),
+    z: director.z - fz * back + rz * side,
+  };
+  let look;
+  if (atStop && opts.agent) {
+    look = { x: (director.x + opts.agent.x) / 2, y: 1.35,
+      z: (director.z + opts.agent.z) / 2 };
+  } else {
+    look = { x: director.x + fx * 0.6, y: 1.3, z: director.z + fz * 0.6 };
+  }
+  return { pos, look, atStop };
+}
+
+// Collision-aware follow distance: pull the desired camera position
+// back toward the director until it is not inside a wall/furniture
+// collider, so the follow cam never clips through walls (black
+// frames). collides(x, z) is the engine's collider test.
+export function clampFollowPos(director, desired, collides) {
+  if (!collides(desired.x, desired.z)) return { ...desired, pulled: 0 };
+  for (let k = 0.85; k >= 0.25; k -= 0.1) {
+    const x = director.x + (desired.x - director.x) * k;
+    const z = director.z + (desired.z - director.z) * k;
+    if (!collides(x, z))
+      return { x, y: Math.min(3.05, desired.y + (1 - k) * 0.5), z, pulled: 1 - k };
+  }
+  // Last resort: directly above/behind the director's head.
+  return { x: director.x, y: 3.0, z: director.z, pulled: 1 };
+}
+
 export function frameIsPacked(frame) {
   const b = frame.bounds;
   const inside = frame.pos.x >= b.minX && frame.pos.x <= b.maxX &&

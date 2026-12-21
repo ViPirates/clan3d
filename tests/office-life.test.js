@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { speechLines, tourReply, tourStops, cctvFrame, frameIsPacked,
-  WINDOW_PLAN, windowOverlapsScreen, staleInfo, markStaleAgents } from "../src/office-life.js";
+  WINDOW_PLAN, windowOverlapsScreen, staleInfo, markStaleAgents,
+  withCctvUnitsHidden, followCamPose, clampFollowPos } from "../src/office-life.js";
 import { applyEvent } from "../src/events.js";
 
 const SLOTS = [{ side: -1, cx: -9.5 }, { side: -1, cx: -0.5 }, { side: -1, cx: 8.5 },
@@ -137,4 +138,52 @@ test("scheduler: working breaks rotate canteen/research/lobby/review, gaming rar
   const s2 = createActivityScheduler(() => 0.99);
   for (let i = 0; i < 50; i++)
     assert.notEqual(s2.pickBreak({ id: "x", state: "working" }, { gaming: 2 }), "gaming");
+});
+
+test("cctv: camera units hidden during feed render, restored after (even on error)", () => {
+  const units = [{ visible: true }, { visible: true }, { visible: false }];
+  let during = null;
+  const out = withCctvUnitsHidden(units, () => {
+    during = units.map(u => u.visible);
+    return "frame";
+  });
+  assert.equal(out, "frame");
+  assert.deepEqual(during, [false, false, false]); // no body/dot/label in feed
+  assert.deepEqual(units.map(u => u.visible), [true, true, false]); // restored
+  assert.throws(() => withCctvUnitsHidden(units, () => { throw new Error("gl"); }));
+  assert.deepEqual(units.map(u => u.visible), [true, true, false]);
+});
+
+test("follow cam: behind/above director while walking, frames conversation at stop", () => {
+  const director = { x: 0, z: 0 };
+  // facing +z (yaw 0): camera behind at -z, above eye level, looking ahead
+  const walk = followCamPose(director, 0, { phase: "walking" });
+  assert.ok(walk.pos.z < -2.5, JSON.stringify(walk));
+  assert.ok(walk.pos.y > 2.2 && walk.pos.y <= 3.1);
+  assert.ok(walk.look.z > 0);
+  // facing -z (yaw PI, north room stop): camera on +z side, look = midpoint
+  const stop = followCamPose({ x: -9.5, z: -7.6 }, Math.PI,
+    { phase: "reply", agent: { x: -9.5, z: -10.55 } });
+  assert.ok(stop.pos.z > -7.6, JSON.stringify(stop));
+  assert.equal(stop.look.x, -9.5);
+  assert.ok(Math.abs(stop.look.z - -9.075) < 0.001);
+  assert.equal(stop.atStop, true);
+  // drag-look yaw offset orbits the camera around the director
+  const orbited = followCamPose(director, 0, { phase: "walking", yawOffset: Math.PI / 2 });
+  assert.ok(Math.abs(orbited.pos.x - walk.pos.x) > 2, JSON.stringify(orbited));
+});
+
+test("follow cam: collision pull-back never leaves camera inside a wall", () => {
+  const director = { x: 0, z: 0 };
+  const wall = (x, z) => z < -2; // wall behind director
+  const desired = { x: 0.5, y: 2.6, z: -3.3 };
+  const clamped = clampFollowPos(director, desired, wall);
+  assert.equal(wall(clamped.x, clamped.z), false);
+  assert.ok(clamped.pulled > 0);
+  const free = clampFollowPos(director, { x: 1, y: 2.6, z: 1 }, wall);
+  assert.equal(free.pulled, 0);
+  // boxed in everywhere: falls back above the director's head
+  const boxed = clampFollowPos(director, desired, () => true);
+  assert.deepEqual([boxed.x, boxed.z], [0, 0]);
+  assert.ok(boxed.y >= 2.9);
 });

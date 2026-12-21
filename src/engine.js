@@ -3,7 +3,7 @@
 // from the CFG object passed to startOffice() (see src/office-config.js).
 // No personal names, projects, private tasks or credit numbers are baked in.
 import { createSeatAllocator } from './seats.js';
-import { speechLines, tourReply, tourStops, cctvFrame, controllerVisible, reviewLines, createActivityScheduler } from './office-life.js';
+import { speechLines, tourReply, tourStops, cctvFrame, controllerVisible, reviewLines, createActivityScheduler, withCctvUnitsHidden, followCamPose, clampFollowPos } from './office-life.js';
 const THREE = window.THREE;
 export function startOffice(CFG) {
   'use strict';
@@ -66,6 +66,12 @@ export function startOffice(CFG) {
   }
   var permissionWalk = null; /* first entry of permissionWalks (UI) */
   var directorTour = null; /* owner review tour state */
+  /* Walk-view director follow cam: third-person, damped, collision-
+     aware. Active only during a tour in walk view with Follow on
+     (default ON when a walk-view tour starts; checkbox turns off).
+     Dragging orbits it around the director (yaw/pitch offsets). */
+  var followCam = { active: false, pos: null, look: null,
+    yawOffset: 0, pitchOffset: 0, roomsVisited: [] };
   var permissionWalks = [];
   var seatAlloc = createSeatAllocator(); /* reserved seats, no overlap */
   var pageStart = Date.now();
@@ -766,21 +772,31 @@ export function startOffice(CFG) {
     return g;
   }
 
-  /* CCTV camera unit with blinking red dot */
+  /* CCTV camera unit with blinking red dot. Every unit (body, mount,
+     lens, red dot, CAM label) is registered in cctvUnits so feed
+     renders can hide them all — otherwise the feed camera, sitting
+     centimetres from its own unit, sees its black body + blinking
+     red dot drift into frame (the red/black dot in feeds). Units
+     stay visible in normal top/walk views. */
+  var cctvUnits = [];
   var camDotMat = new THREE.MeshLambertMaterial({ color: 0xff2a2a, emissive: 0xff2a2a, emissiveIntensity: 1.6 });
   function cameraUnit(parent, x, y, z, yaw, label) {
     var g = new THREE.Group(); g.position.set(x, y, z);
     g.rotation.order = 'YXZ'; g.rotation.y = yaw; g.rotation.x = 0.34;
+    g.userData.cctvUnit = true;
     parent.add(g);
     box(g, 0.07, 0.3, 0.07, mat(CHARCOAL, 0.5, 0.4), 0, 0.22, -0.1);
     rbox(g, 0.17, 0.12, 0.3, 0.03, mat(0xf3f4f6, 0.45), 0, 0, 0);
     var lens = cyl(g, 0.045, 0.055, 0.07, mat(0x111827, 0.3, 0.5), 0, -0.01, 0.17);
     lens.rotation.x = Math.PI / 2;
     sph(g, 0.022, camDotMat, 0.06, 0.045, 0.155);
+    cctvUnits.push(g);
     if (!isSoftwareGL) {
       var sp = topSprite(label, null, '#ef4444', 3.4, 0.63, true); sp.userData.showBelowDist = 38;
       sp.position.set(x, y + 0.42, z);
+      sp.userData.cctvUnit = true;
       parent.add(sp);
+      cctvUnits.push(sp);
     }
     return g;
   }
@@ -2510,6 +2526,12 @@ export function startOffice(CFG) {
         topVel.az = topVel.az * 0.6 + dAz * 42;
         topVel.el = topVel.el * 0.6 + dEl * 42;
       }
+    } else if (followCam.active) {
+      /* Drag to look around while following: orbit the follow cam
+         around the director instead of turning the player. */
+      followCam.yawOffset -= dx * 0.005;
+      followCam.pitchOffset = Math.max(-0.7, Math.min(0.7,
+        followCam.pitchOffset + dy * 0.004));
     } else {
       player.yaw -= dx * 0.0042;
       player.pitch -= dy * 0.0038;
@@ -3974,10 +3996,93 @@ export function startOffice(CFG) {
     animatedAgents.forEach(function (an) { if (an.agent.id === 'owner') found = an; });
     return found;
   }
+  function followEnabled() {
+    var el = document.getElementById('tourFollow');
+    return !el || el.checked;
+  }
+  function startFollowCam(owner) {
+    var wp = agentWorldPos(owner);
+    var pose = followCamPose(wp, owner.yawWorld || 0, { phase: 'walking' });
+    var pos = clampFollowPos(wp, pose.pos, collides);
+    followCam.active = true;
+    followCam.pos = { x: pos.x, y: pos.y, z: pos.z };
+    followCam.look = { x: pose.look.x, y: pose.look.y, z: pose.look.z };
+    followCam.yawOffset = 0; followCam.pitchOffset = 0;
+    followCam.roomsVisited = [];
+  }
+  function stopFollowCam(backToCabin) {
+    if (!followCam.active) return;
+    followCam.active = false;
+    if (viewMode === 'walk') {
+      if (backToCabin) {
+        /* Tour over: hand control back at the cabin entrance,
+           looking in at the director's desk. */
+        player.x = 17.5; player.z = 4.6;
+        player.yaw = Math.PI; player.pitch = -0.06; player.targetYaw = null;
+      } else if (followCam.pos) {
+        /* Follow toggled off mid-tour: keep standing where the
+           camera is, looking at the director. */
+        player.x = followCam.pos.x; player.z = followCam.pos.z;
+        var wp = directorTour ? agentWorldPos(directorTour.owner) : followCam.look;
+        player.yaw = Math.atan2(-(wp.x - player.x), -(wp.z - player.z));
+        player.pitch = -0.08; player.targetYaw = null;
+      }
+    }
+    followCam.pos = null; followCam.look = null;
+  }
+  /* Damped, collision-aware third-person follow. Runs every frame
+     of the tour (including permission pause) in walk view. */
+  function updateFollowCam(dt) {
+    if (!directorTour || viewMode !== 'walk' || camAnim) return;
+    if (!followEnabled()) { if (followCam.active) stopFollowCam(false); return; }
+    var owner = directorTour.owner;
+    if (!followCam.active) startFollowCam(owner);
+    var wp = agentWorldPos(owner);
+    var agentPos = null;
+    if (directorTour.stop) {
+      var agent = findAgent(directorTour.stop.agentId);
+      var an = agent ? agentAnimFor(agent) : null;
+      if (an) agentPos = agentWorldPos(an);
+      if (followCam.roomsVisited.indexOf(directorTour.stop.project) < 0)
+        followCam.roomsVisited.push(directorTour.stop.project);
+    }
+    var pose = followCamPose(wp, owner.yawWorld || 0, {
+      phase: directorTour.phase, agent: agentPos,
+      yawOffset: followCam.yawOffset, pitchOffset: followCam.pitchOffset });
+    var want = clampFollowPos(wp, pose.pos, collides);
+    want.x = Math.max(-21.55, Math.min(21.55, want.x));
+    want.z = Math.max(-11.55, Math.min(11.55, want.z));
+    var k = 1 - Math.exp(-4.2 * dt); /* smooth damping, frame-rate independent */
+    followCam.pos.x += (want.x - followCam.pos.x) * k;
+    followCam.pos.y += (want.y - followCam.pos.y) * k;
+    followCam.pos.z += (want.z - followCam.pos.z) * k;
+    /* Never let damping swing the camera through a wall: if the
+       damped spot is inside a collider, pull it back toward the
+       director until it is clear (guaranteed non-colliding after
+       every update, so no wall-clipping black frames). */
+    if (collides(followCam.pos.x, followCam.pos.z)) {
+      var pulled = clampFollowPos(wp, followCam.pos, collides);
+      followCam.pos.x = pulled.x; followCam.pos.y = pulled.y;
+      followCam.pos.z = pulled.z;
+      if (collides(followCam.pos.x, followCam.pos.z)) {
+        followCam.pos.x = want.x; followCam.pos.y = want.y;
+        followCam.pos.z = want.z;
+      }
+    }
+    var lk = 1 - Math.exp(-5.5 * dt);
+    followCam.look.x += (pose.look.x - followCam.look.x) * lk;
+    followCam.look.y += (pose.look.y - followCam.look.y) * lk;
+    followCam.look.z += (pose.look.z - followCam.look.z) * lk;
+  }
   function startDirectorTour(demo) {
     if (directorTour) { showToast('Director tour already running'); return; }
     var owner = ownerAnim();
     if (!owner) return;
+    /* Walk view: follow is default ON when the tour starts. */
+    if (viewMode === 'walk') {
+      var followEl = document.getElementById('tourFollow');
+      if (followEl) followEl.checked = true;
+    }
     var stops = tourStops(AGENTS, SLOTS);
     if (!stops.length) { showToast('No project rooms to tour yet'); return; }
     var legs = [];
@@ -4001,6 +4106,7 @@ export function startOffice(CFG) {
     animatedAgents.forEach(hideSpeech);
     owner.mode = 'seated'; owner.atHome = true;
     setAgentYawWorld(owner, Math.PI);
+    stopFollowCam(true); /* camera control back, cabin view */
     directorTour = null;
     var btn = document.getElementById('tourBtn');
     if (btn) { btn.disabled = false; btn.textContent = 'Director tour'; }
@@ -4009,6 +4115,7 @@ export function startOffice(CFG) {
   function updateDirectorTour(dt, t) {
     if (!directorTour) return;
     var tour = directorTour, owner = tour.owner;
+    updateFollowCam(dt); /* keeps framing even during a pause */
     /* permission queue pauses the tour politely */
     var waiting = permissionWalks.some(function (pw) { return pw.phase === 'waiting'; });
     if (waiting && tour.phase !== 'ask' && tour.phase !== 'reply') {
@@ -4021,19 +4128,11 @@ export function startOffice(CFG) {
       return;
     }
     if (tour.paused) { tour.paused = false; hideSpeech(owner); owner.mode = 'walking'; }
-    var followEl = document.getElementById('tourFollow');
-    if (followEl && followEl.checked) {
+    if (viewMode === 'top' && followEnabled()) {
       var wp0 = agentWorldPos(owner);
-      if (viewMode === 'top') {
-        topCam.target.x += (wp0.x - topCam.target.x) * Math.min(1, dt * 3);
-        topCam.target.z += (wp0.z - topCam.target.z) * Math.min(1, dt * 3);
-        if (topCam.dist > 30) topCam.dist = 30;
-      } else if (viewMode === 'walk' && !camAnim) {
-        var back = 2.4, yaw = owner.yawWorld || 0;
-        player.x = wp0.x - Math.sin(yaw) * back;
-        player.z = wp0.z - Math.cos(yaw) * back;
-        player.yaw = Math.atan2(-(wp0.x - player.x), -(wp0.z - player.z));
-      }
+      topCam.target.x += (wp0.x - topCam.target.x) * Math.min(1, dt * 3);
+      topCam.target.z += (wp0.z - topCam.target.z) * Math.min(1, dt * 3);
+      if (topCam.dist > 30) topCam.dist = 30;
     }
     if (tour.phase === 'standing') {
       owner.stand = Math.min(1, owner.stand + dt / 0.7);
@@ -4161,7 +4260,12 @@ export function startOffice(CFG) {
     camView.lookAt(cam.look.x, cam.look.y, cam.look.z);
     var prevTarget = renderer.getRenderTarget();
     renderer.setRenderTarget(camRT);
-    renderer.render(scene, camView);
+    /* No camera body/mount/red dot/CAM label in any feed — the feed
+       camera sits right at its own unit, which otherwise shows as a
+       red/black dot drifting through the picture. */
+    withCctvUnitsHidden(cctvUnits, function () {
+      renderer.render(scene, camView);
+    });
     renderer.readRenderTargetPixels(camRT, 0, 0, 320, 200, camPixels);
     renderer.setRenderTarget(prevTarget);
     hidden.forEach(function (sp) { sp.visible = true; });
@@ -4261,7 +4365,7 @@ export function startOffice(CFG) {
     clickTargets.forEach(function (o) { clickSet[o.uuid] = true; });
     var buckets = {}, order = [];
     function walk(o, inDynamic) {
-      var dyn = inDynamic || o.userData.dynamic;
+      var dyn = inDynamic || o.userData.dynamic || o.userData.cctvUnit;
       var wp = new THREE.Vector3(); o.getWorldPosition(wp);
       var tall = o.geometry && o.geometry.parameters && (o.geometry.parameters.height || 0) > 2.2;
       var bigRound = o.geometry && o.geometry.parameters &&
@@ -4442,11 +4546,28 @@ export function startOffice(CFG) {
           camera.near = 0.08; camera.far = 420; camera.updateProjectionMatrix();
         }
         var bob = (!reducedMotion && moving) ? Math.sin(bobPhase) * 0.028 : 0;
-        camera.position.set(player.x, 1.62 + bob, player.z);
-        camera.rotation.order = 'YXZ';
-        camera.rotation.y = player.yaw;
-        camera.rotation.x = player.pitch;
-        camera.rotation.z = 0;
+        if (followCam.active && followCam.pos) {
+          /* Director follow cam: behind/above, damped, collision-
+             aware (see updateFollowCam). Movement input hands
+             control back to the player. */
+          if (moving) {
+            stopFollowCam(false);
+            camera.position.set(player.x, 1.62 + bob, player.z);
+            camera.rotation.order = 'YXZ';
+            camera.rotation.y = player.yaw;
+            camera.rotation.x = player.pitch;
+            camera.rotation.z = 0;
+          } else {
+            camera.position.set(followCam.pos.x, followCam.pos.y, followCam.pos.z);
+            camera.lookAt(followCam.look.x, followCam.look.y, followCam.look.z);
+          }
+        } else {
+          camera.position.set(player.x, 1.62 + bob, player.z);
+          camera.rotation.order = 'YXZ';
+          camera.rotation.y = player.yaw;
+          camera.rotation.x = player.pitch;
+          camera.rotation.z = 0;
+        }
       }
       updateAgents(dt, t);
       updateGreeting(t);
@@ -4672,6 +4793,45 @@ export function startOffice(CFG) {
     },
     approvePermission: approvePermission,
     refresh: refreshActivityUI
+  };
+  /* Probe/debug hook (verification only, no UI): CCTV unit visibility
+     during a feed render + director follow-cam tracking. */
+  window.__clan3dProbe = {
+    cctvUnitCount: function () { return cctvUnits.length; },
+    cctvUnitsVisible: function () {
+      return cctvUnits.filter(function (u) { return u.visible; }).length;
+    },
+    renderFeedAndCheckUnits: function (i) {
+      var during = -1;
+      var origRender = renderer.render.bind(renderer);
+      renderer.render = function (s, c) {
+        during = cctvUnits.filter(function (u) { return u.visible; }).length;
+        return origRender(s, c);
+      };
+      try { renderCameraView(CAMERAS[i || 0], null); }
+      finally { renderer.render = origRender; }
+      return { visibleDuringFeed: during,
+        visibleAfterFeed: cctvUnits.filter(function (u) { return u.visible; }).length,
+        totalUnits: cctvUnits.length };
+    },
+    setView: setView,
+    startTour: function () { startDirectorTour(false); },
+    tourState: function () {
+      var owner = ownerAnim();
+      return {
+        touring: !!directorTour,
+        phase: directorTour ? directorTour.phase : null,
+        stop: directorTour && directorTour.stop ? directorTour.stop.project : null,
+        followActive: followCam.active,
+        followChecked: followEnabled(),
+        camPos: followCam.pos ? { x: followCam.pos.x, y: followCam.pos.y, z: followCam.pos.z } : null,
+        camCollides: followCam.pos ? collides(followCam.pos.x, followCam.pos.z) : null,
+        directorPos: owner ? agentWorldPos(owner) : null,
+        roomsVisited: followCam.roomsVisited.slice(),
+        player: { x: player.x, z: player.z, yaw: player.yaw },
+        viewMode: viewMode,
+      };
+    },
   };
   animate();
 }

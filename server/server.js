@@ -14,6 +14,7 @@ import { readFile } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { applyEvent } from "../src/events.js";
+import { markStaleAgents, STALE_DEFAULT_MS } from "../src/office-life.js";
 
 const port = Number(process.env.PORT || 8787);
 const token = process.env.CLAN3D_TOKEN || "";
@@ -100,6 +101,21 @@ const server = createServer(async (req, res) => {
   }
   res.writeHead(404); res.end("not found");
 });
+// Heartbeat/staleness: a working agent with no event for
+// CLAN3D_STALE_MS (default 5 min) is marked Quiet and broadcast, so a
+// stopped agent never keeps showing as working. SessionEnd/offline
+// events remove the agent immediately via the reducer.
+const staleMs = Number(process.env.CLAN3D_STALE_MS || STALE_DEFAULT_MS);
+setInterval(() => {
+  const changed = markStaleAgents(state.agents, Date.now(), staleMs);
+  for (const id of changed) {
+    const a = state.agents[id];
+    broadcast({ type: "agent.quiet", agentId: id, stale: true,
+      task: a.task, timestamp: new Date().toISOString() });
+    console.log(`Clan3D: ${id} stale (${a.lastEventLabel}) -> quiet`);
+  }
+}, 30000).unref?.();
+
 server.listen(port, () => console.log(
   `Clan3D server on http://localhost:${port}\n` +
   `  Office:  http://localhost:${port}/?live=http://localhost:${port}/events\n` +

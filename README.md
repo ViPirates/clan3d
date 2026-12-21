@@ -111,7 +111,8 @@ the right room with the right behaviour. A WebSocket endpoint works as well as S
 
 - The full agent-office experience: 360° top view and first-person walk mode (joystick,
   drag-look, WASD, collision, doorways), Rooms jump list, tap-an-agent detail and talk
-- Owner cabin with CCTV camera grid big screen (camera in every room, tap a feed full-screen),
+- Owner cabin with CCTV camera grid big screen (packed-room feeds: camera inside the room,
+  opaque walls, clipped far plane — never see-through to the road; tap a feed full-screen),
   credits board (only when real data provides credits) and live updates feed
 - Research room, glass meeting room, canteen with vending machine, rest room with a live
   gaming setup (animated racing game, sofa facing the TV, console + controllers)
@@ -126,6 +127,12 @@ the right room with the right behaviour. A WebSocket endpoint works as well as S
 - Seat reservation everywhere (gaming sofa/beanbags/second sofa, canteen, research,
   meeting, lobby): agents sit beside each other, overflow canteen -> research -> lobby
   -> waiting queue, never overlapping
+- Interior daylight windows in every room (clear of boards/TVs), walk-view live speech/think
+  bubbles from each agent's real task/activity, and a Director review tour (owner walks every
+  project room, asks for an update, hears the real status; pauses for permission requests)
+- Live staleness: a working agent silent past the timeout (default 5 min, `?staleMin=` /
+  `CLAN3D_STALE_MS`) auto-marks Quiet with "last event Xm ago" — stopped agents never keep
+  showing as working; `agent.offline`/SessionEnd removes them
 - Demo mode with a clearly labelled sample clan; honest empty/error states, no fake data
 - Optional GitHub token (Settings) for private repos and higher rate limits — stored only in
   your browser's localStorage, sent only to `api.github.com`

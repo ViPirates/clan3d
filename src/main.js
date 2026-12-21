@@ -10,6 +10,7 @@ import { parseLocationRoute, parseSwapInput, swapUrlFor, bookmarkletCode,
   resolveRefSegments, resolveEntry, selectionForRoute, ENTRY_MARKER } from "./route.js";
 import { demoOfficeConfig, scanToOfficeConfig, configToOfficeConfig, ownerToOfficeConfig, liveOfficeConfig, engineActivityFor, esc } from "./office-config.js";
 import { applyEvent } from "./events.js";
+import { markStaleAgents, STALE_DEFAULT_MS } from "./office-life.js";
 
 window.THREE = THREE;
 const $ = (s) => document.querySelector(s);
@@ -465,6 +466,25 @@ function syncLiveAgents(lastEvent) {
   if (alloc?.permissionQueue.length)
     toast(`Permission queue: ${alloc.permissionQueue.length} waiting — ${alloc.permissionQueue[0].name}: ${alloc.permissionQueue[0].request}`);
 }
+// Heartbeat/staleness (live mode): a working agent silent past the
+// timeout (?staleMin=, default 5) is marked Quiet with "last event Xm
+// ago" — a stopped agent never keeps showing as working/typing.
+let staleTimer = null;
+function staleTimeoutMs() {
+  const q = Number(new URLSearchParams(location.search).get("staleMin"));
+  return q > 0 ? q * 60000 : STALE_DEFAULT_MS;
+}
+function sweepStaleAgents() {
+  if (!eventState) return;
+  const changed = markStaleAgents(eventState.agents, Date.now(), staleTimeoutMs());
+  for (const id of changed) {
+    const a = eventState.agents[id];
+    toast(`${a.name || id} went quiet — ${a.lastEventLabel} (stale)`);
+    if (currentMode === "live" || currentMode === "demo-workflow") syncLiveAgents();
+    window.Clan3DEngine?.applyAgentUpdate(id, { state: "quiet", activity: "gaming",
+      label: `Quiet · ${a.lastEventLabel}` });
+  }
+}
 async function startLive(url) {
   currentMode = "live";
   clanState = null; ownerState = null;
@@ -480,6 +500,9 @@ async function startLive(url) {
   ]);
   liveBootResolve = null;
   await bootOffice(liveOfficeConfig(eventState));
+  sweepStaleAgents();
+  clearInterval(staleTimer);
+  staleTimer = setInterval(sweepStaleAgents, 30000);
   syncLiveAgents();
   toast(Object.keys(eventState.agents).length
     ? "Live workflow connected — rooms are your projects"

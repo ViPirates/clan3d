@@ -32,7 +32,17 @@ Any agent provider can drive a Clan3D office by sending JSON events. Two transpo
 | `permission.requested` | `agentId`, `permissionRequest` | Agent walks to the owner cabin and joins the permission queue. |
 | `feed.message` | `message` | Line in the activity feed and owner big screen. |
 
-`timestamp` is optional (server time is used). Invalid events are rejected with a console
+`timestamp` is optional (server time is used). Every event stamps
+`lastEventAt` on the agent; snapshots include it.
+
+**Heartbeat / staleness:** a `working` agent with no event for the
+timeout (default 5 minutes) is auto-marked `quiet` with a
+"last event Xm ago" label — by the reference server
+(`CLAN3D_STALE_MS` env, broadcasts `agent.quiet` with `stale: true`)
+and by the viewer itself (`?staleMin=` query). A stopped agent never
+keeps showing as working/typing. Send periodic `task.updated` events
+as a heartbeat for long-running work, `agent.done`/`agent.quiet` when
+finished, and `agent.offline` (Claude Code `SessionEnd`) to leave. Invalid events are rejected with a console
 warning; they never crash the viewer.
 
 **Multi-project fields (any event):** `project` (room name — one room per

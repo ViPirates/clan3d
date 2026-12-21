@@ -3,6 +3,7 @@
 // from the CFG object passed to startOffice() (see src/office-config.js).
 // No personal names, projects, private tasks or credit numbers are baked in.
 import { createSeatAllocator } from './seats.js';
+import { speechLines, tourReply, tourStops, cctvFrame } from './office-life.js';
 const THREE = window.THREE;
 export function startOffice(CFG) {
   'use strict';
@@ -64,6 +65,7 @@ export function startOffice(CFG) {
     return 'Quiet';
   }
   var permissionWalk = null; /* first entry of permissionWalks (UI) */
+  var directorTour = null; /* owner review tour state */
   var permissionWalks = [];
   var seatAlloc = createSeatAllocator(); /* reserved seats, no overlap */
   var pageStart = Date.now();
@@ -365,6 +367,42 @@ export function startOffice(CFG) {
   [-18, -9.5, -0.5, 8.5, 17.5].forEach(function (x) { windowUnit(x, -11.88, 0); windowUnit(x, 11.88, Math.PI); });
   windowUnit(-21.88, -6, Math.PI / 2); windowUnit(-21.88, 6, Math.PI / 2);
   windowUnit(21.88, 0, -Math.PI / 2);
+
+  /* Interior windows: framed, opaque daylight glass (sky gradient, sun,
+     distant rooftops painted in — never see-through to the road/cars),
+     placed per room layout clear of boards/TVs (see WINDOW_PLAN in
+     src/office-life.js). Balanced solid wall around them, not a glass cage. */
+  var daylightTex = canvasTex(512, 384, function (ctx, w, h) {
+    var grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, '#7fb6dd'); grad.addColorStop(0.55, '#cfe8f7'); grad.addColorStop(1, '#eef6ea');
+    ctx.fillStyle = grad; ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#fff3c4'; ctx.beginPath(); ctx.arc(w - 92, 72, 34, 0, 7); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    [[90, 70], [250, 48], [390, 110]].forEach(function (c) {
+      ctx.beginPath(); ctx.ellipse(c[0], c[1], 58, 17, 0, 0, 7);
+      ctx.ellipse(c[0] + 38, c[1] + 6, 40, 13, 0, 0, 7); ctx.fill();
+    });
+    ctx.fillStyle = 'rgba(90,120,150,0.55)';
+    [[0, 250, 90, 134], [110, 285, 70, 99], [330, 262, 84, 122], [432, 292, 80, 92]].forEach(function (b) {
+      ctx.fillRect(b[0], b[1], b[2], b[3]);
+    });
+    ctx.fillStyle = 'rgba(70,130,80,0.8)'; ctx.fillRect(0, h - 42, w, 42);
+    ctx.fillStyle = 'rgba(255,255,255,0.35)';
+    ctx.beginPath(); ctx.moveTo(60, h); ctx.lineTo(190, 0); ctx.lineTo(250, 0); ctx.lineTo(120, h); ctx.closePath(); ctx.fill();
+  });
+  var daylightMat = new THREE.MeshLambertMaterial({ map: daylightTex,
+    emissive: 0xffffff, emissiveMap: daylightTex, emissiveIntensity: 0.55 });
+  function interiorWindow(parent, x, y, z, ry, w, h) {
+    var g = new THREE.Group(); g.position.set(x, y, z); g.rotation.y = ry || 0; parent.add(g);
+    box(g, w + 0.16, h + 0.16, 0.07, mat(TRIM, 0.45, 0.4), 0, 0, 0);
+    plane(g, w, h, daylightMat, 0, 0, 0.045);
+    box(g, 0.055, h, 0.05, mat(TRIM, 0.45, 0.4), 0, 0, 0.055);
+    box(g, w, 0.055, 0.05, mat(TRIM, 0.45, 0.4), 0, 0, 0.055);
+    for (var i = 0; i < 2; i++)
+      box(g, w, 0.08, 0.02, mat(0xe8e2d4, 0.85), 0, h / 2 - 0.1 - i * 0.13, 0.07);
+    box(g, w + 0.3, 0.07, 0.24, mat(WHITE, 0.6), 0, -h / 2 - 0.1, 0.07);
+    return g;
+  }
 
   /* ================= Shared furniture builders ================= */
   function plant(parent, x, z, s, baseY) {
@@ -1026,6 +1064,19 @@ export function startOffice(CFG) {
       g.add(greetBubble);
       clickTargets.push(greetBubble);
     }
+    /* live speech/think bubble (walk proximity + director tour) */
+    var speechCanvas = document.createElement('canvas');
+    speechCanvas.width = 720; speechCanvas.height = 270;
+    var speechTex = new THREE.CanvasTexture(speechCanvas);
+    speechTex.colorSpace = THREE.SRGBColorSpace;
+    var speechBubble = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: speechTex, transparent: true, depthWrite: false, opacity: 0 }));
+    speechBubble.scale.set(2.6, 0.98, 1);
+    speechBubble.position.set(0, 2.55, 0);
+    speechBubble.visible = false;
+    speechBubble.renderOrder = 33;
+    speechBubble.userData.agentId = a.id;
+    g.add(speechBubble);
     /* generous invisible tap target */
     var hit = new THREE.Mesh(new THREE.BoxGeometry(1.15, 2.3, 1.15),
       new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false }));
@@ -1035,7 +1086,9 @@ export function startOffice(CFG) {
       agent: a, group: g, chair: chair, body: bodyG, head: headG, arms: arms, legs: legs,
       seed: a.cx * 1.7 + a.side, label: sprite, bubble: bubble, permBubble: permBubble,
       mode: 'seated', stand: 0, walkPhase: 0, homeLocal: { x: x, z: z }, eyes: eyes, atHome: true,
-      greetBubble: greetBubble, greetUntil: 0, greetCooldownUntil: 0, greeting: a.greeting || ''
+      greetBubble: greetBubble, greetUntil: 0, greetCooldownUntil: 0, greeting: a.greeting || '',
+      speechBubble: speechBubble, speechCanvas: speechCanvas, speechTex: speechTex,
+      speechLine: '', speechKind: ''
     });
     return g;
   }
@@ -1090,6 +1143,9 @@ export function startOffice(CFG) {
       ctx.fillText(DATA_LABEL + ' \u00b7 Last activity: ' + a.last.toLowerCase(), 36, h - 36);
     });
     var disp = wallScreen(g, 3.48, 1.9, texMat(dispTex, true), 0, 2.32, -4.8, 0, false).screen;
+    /* interior windows flanking the wall display, clear of it */
+    interiorWindow(g, -3.15, 1.95, -4.84, 0, 1.9, 1.7);
+    interiorWindow(g, 3.15, 1.95, -4.84, 0, 1.9, 1.7);
     disp.userData.agentId = a.id; clickTargets.push(disp);
     /* main desk + agent */
     desk(g, 0, -2.55, 0, 3.9); roomCollider(a, 0, -2.55, 4.0, 1.0);
@@ -1344,6 +1400,8 @@ export function startOffice(CFG) {
     box(g, 8.9, 3.4, 0.06, mat(0x51606f, 0.92), 0, 1.7, -4.9).userData.wallKind = 'back';
     box(g, 8.9, 0.5, 0.07, mat(0xffffff, 0.9), 0, 0.25, -4.88);
     box(g, 7.7, 0.04, 8.7, mat(0x9db8a4, 0.98), 0, 0.04, 0); /* calm carpet */
+    interiorWindow(g, -3.15, 1.95, -4.84, 0, 1.9, 1.7);
+    interiorWindow(g, 3.15, 1.95, -4.84, 0, 1.9, 1.7);
     /* gaming rug under sofa + coffee table */
     rbox(g, 4.7, 0.035, 3.6, 0.01, mat(0x334155, 0.98), 0, 0.075, -2.0);
     rbox(g, 4.3, 0.035, 3.2, 0.01, mat(0x475569, 0.98), 0, 0.11, -2.0);
@@ -1465,6 +1523,9 @@ export function startOffice(CFG) {
       ctx.fillText(DATA_LABEL, 36, h - 36);
     });
     wallScreen(g, 4.1, 2.08, texMat(boardTex, true), 0, 2.18, -4.8, 0, false);
+    /* owner cabin: best windows, wider, flanking the permissions board */
+    interiorWindow(g, -3.2, 1.95, -4.84, 0, 2.0, 1.8);
+    interiorWindow(g, 3.2, 1.95, -4.84, 0, 2.0, 1.8);
     /* big manager desk */
     rbox(g, 3.7, 0.09, 1.25, 0.03, mat(0x5b4632, 0.5), 0, 0.76, -2.7);
     box(g, 3.3, 0.68, 0.08, mat(0x3d2f21, 0.6), 0, 0.38, -2.18);
@@ -1624,6 +1685,8 @@ export function startOffice(CFG) {
         wrapText(ctx, (CFG.meetingLines && CFG.meetingLines[1]) || '', 36, 360, w - 72, 46, 2);
       });
       wallScreen(g, 2.55, 1.42, texMat(meetTex, true), -16.5, 2.08, -3.8, 0, true);
+      interiorWindow(g, -18.9, 1.95, -3.86, 0, 1.2, 1.6);
+      interiorWindow(g, -14.1, 1.95, -3.86, 0, 1.2, 1.6);
       roomTopSign(g, 'Meeting Room', 'Reviews \u00b7 Decisions', '#51606f', -16.5, 3.15, -2.1, null, 4.6);
       cameraUnit(g, -14.4, 2.55, -3.7, Math.atan2(-2.1, 1.6), 'CAM \u00b7 Meeting');
     })();
@@ -1651,9 +1714,9 @@ export function startOffice(CFG) {
       ctx.lineTo(128 + Math.cos(ma) * 88, 128 + Math.sin(ma) * 88); ctx.stroke();
       ctx.fillStyle = '#f5b93f'; ctx.beginPath(); ctx.arc(128, 128, 11, 0, 7); ctx.fill();
     });
-    var clock = cyl(g, 0.42, 0.42, 0.06, mat(TRIM, 0.5), -18, 2.65, -11.86);
+    var clock = cyl(g, 0.42, 0.42, 0.06, mat(TRIM, 0.5), -15.6, 2.65, -11.86);
     clock.rotation.x = Math.PI / 2;
-    plane(g, 0.8, 0.8, texMat(clockTex, false), -18, 2.65, -11.82);
+    plane(g, 0.8, 0.8, texMat(clockTex, false), -15.6, 2.65, -11.82);
     cameraUnit(scene, -14.6, 2.55, 3.6, Math.atan2(-4.4, -4.6), 'CAM \u00b7 Lobby');
     cameraUnit(scene, 21.4, 2.7, 0, -Math.PI / 2, 'CAM \u00b7 Hallway');
     roomTopSign(scene, 'Lobby', 'Reception', '#f5b93f', -13.6, 3.6, 0, null, 5.0);
@@ -1730,6 +1793,8 @@ export function startOffice(CFG) {
       });
     });
     wallScreen(g, 3.34, 1.7, texMat(menuTex, true), -0.9, 2.18, -3.82, 0, false);
+    interiorWindow(g, 2.7, 1.95, -3.86, 0, 1.8, 1.7);
+    interiorWindow(g, -3.35, 1.95, -3.86, 0, 1.2, 1.7);
     /* round tables + chairs + pendants */
     [[-2.3, 0.1], [0.5, 1.3], [2.3, -0.9]].forEach(function (tp, ti) {
       cyl(g, 0.62, 0.62, 0.06, mat(WHITE, 0.45), tp[0], 0.74, tp[1], 24);
@@ -1798,6 +1863,7 @@ export function startOffice(CFG) {
     box(g, 0.08, 1.95, 3.0, mat(STEEL, 0.4, 0.6), -3.9, 1.9, -0.4);
     plane(g, 2.76, 1.8, texMat(wbTex, false), -3.85, 1.9, -0.4, Math.PI / 2);
     /* bookshelves on the back wall + monitor wall */
+    interiorWindow(g, 0, 1.95, -3.86, 0, 1.9, 1.7); /* between the shelves */
     shelf(g, -2.7, -3.62, 0, 0x2a7f8f); addCollider(-15.3, 11.62, 1.7, 0.6);
     shelf(g, 2.7, -3.62, 0, 0xc2703d); addCollider(-20.7, 11.62, 1.7, 0.6);
     [['Research', -0.88], ['Diagrams', 0.88]].forEach(function (scr) {
@@ -2845,6 +2911,66 @@ export function startOffice(CFG) {
     }
   }
 
+  /* Live speech/think bubbles: nearest agent in Walk view talks/thinks
+     contextually (real task/activity lines from office-life.js), rotating
+     every few seconds, fading with distance, one at a time. */
+  function setSpeech(an, text, kind) {
+    if (!an.speechBubble) return;
+    if (an.speechLine === text && an.speechKind === kind) return;
+    an.speechLine = text; an.speechKind = kind;
+    var ctx = an.speechCanvas.getContext('2d'), w = 720, h = 270;
+    ctx.clearRect(0, 0, w, h);
+    var think = kind === 'think';
+    ctx.fillStyle = think ? 'rgba(235,245,255,0.97)' : 'rgba(255,255,255,0.97)';
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(8, 8, w - 16, h - 58, think ? 64 : 36);
+    else ctx.rect(8, 8, w - 16, h - 58);
+    ctx.fill();
+    ctx.strokeStyle = think ? '#7fb6dd' : an.agent.accent; ctx.lineWidth = 7; ctx.stroke();
+    ctx.fillStyle = think ? 'rgba(235,245,255,0.97)' : 'rgba(255,255,255,0.97)';
+    if (think) {
+      ctx.beginPath(); ctx.arc(w / 2 - 26, h - 34, 17, 0, 7); ctx.fill();
+      ctx.strokeStyle = '#7fb6dd'; ctx.lineWidth = 5; ctx.stroke();
+      ctx.beginPath(); ctx.arc(w / 2 - 6, h - 12, 10, 0, 7); ctx.fill(); ctx.stroke();
+    } else {
+      ctx.beginPath(); ctx.moveTo(w / 2 - 30, h - 52); ctx.lineTo(w / 2 + 30, h - 52);
+      ctx.lineTo(w / 2, h - 8); ctx.closePath(); ctx.fill();
+    }
+    ctx.fillStyle = think ? '#33506b' : '#17202c';
+    ctx.font = (think ? 'italic 600 ' : '600 ') + '41px Arial';
+    wrapText(ctx, (think ? '\u{1F4AD} ' : '') + text, 40, 72, w - 80, 52, 3);
+    an.speechTex.needsUpdate = true;
+  }
+  function showSpeech(an, text, kind, opacity) {
+    setSpeech(an, text, kind);
+    var top = viewMode === 'top';
+    an.speechBubble.scale.set(top ? 4.4 : 2.6, top ? 1.65 : 0.98, 1);
+    an.speechBubble.visible = true;
+    an.speechBubble.material.opacity = opacity == null ? 1 : opacity;
+  }
+  function hideSpeech(an) {
+    if (an.speechBubble) { an.speechBubble.visible = false; an.speechBubble.material.opacity = 0; }
+  }
+  function updateSpeech(t) {
+    if (directorTour) return; /* tour drives its own bubbles */
+    if (viewMode !== 'walk' || camAnim) {
+      animatedAgents.forEach(hideSpeech); return;
+    }
+    var nearest = null, nearestDist = 4.6;
+    animatedAgents.forEach(function (an) {
+      var wp = agentWorldPos(an);
+      var d = Math.hypot(player.x - wp.x, player.z - wp.z);
+      if (d < nearestDist) { nearestDist = d; nearest = an; }
+    });
+    animatedAgents.forEach(function (an) {
+      if (an !== nearest || permWalkFor(an.agent)) { hideSpeech(an); return; }
+      var lines = speechLines(an.agent, an.activity);
+      var line = lines[Math.floor(t / 4.2) % lines.length];
+      var fade = Math.max(0.25, Math.min(1, (4.6 - nearestDist) / 1.4));
+      showSpeech(an, line.text, line.kind, fade);
+    });
+  }
+
   /* Activity feed: config agent states */
   var feedGrid = document.getElementById('feedGrid');
   var previewBtn = document.getElementById('previewBtn');
@@ -3717,6 +3843,7 @@ export function startOffice(CFG) {
       an.label.position.y = labelY;
       an.bubble.position.y = labelY + 1.22;
       an.permBubble.position.y = labelY + 1.5;
+      if (an.speechBubble) an.speechBubble.position.y = 2.55 + stand * 0.38 + topBlend * 0.7;
     });
     camDotMat.emissiveIntensity = (Math.floor(t * 1.6) % 2 === 0) ? 1.9 : 0.25;
     if (permissionRing) {
@@ -3726,31 +3853,180 @@ export function startOffice(CFG) {
   }
 
 
+
+  /* ================= Director review tour =================
+     The owner/director leaves the cabin, walks room to room through
+     doors/hallway, asks each project agent for an update (speech
+     bubble), hears the real task/status reply, nods, moves on, and
+     returns to the cabin. A waiting permission request pauses the
+     tour politely. Works in Top and Walk view; Follow keeps the
+     camera with the director. */
+  function ownerAnim() {
+    var found = null;
+    animatedAgents.forEach(function (an) { if (an.agent.id === 'owner') found = an; });
+    return found;
+  }
+  function startDirectorTour(demo) {
+    if (directorTour) { showToast('Director tour already running'); return; }
+    var owner = ownerAnim();
+    if (!owner) return;
+    var stops = tourStops(AGENTS, SLOTS);
+    if (!stops.length) { showToast('No project rooms to tour yet'); return; }
+    var legs = [];
+    legs.push({ path: [{ x: 17.5, z: 8.2 }, { x: 17.5, z: 2.7 }, { x: 17.5, z: 0 }] });
+    stops.forEach(function (stop) {
+      legs.push({ stop: stop, path: [{ x: stop.cx, z: 0 }, stop.door, stop.inside] });
+      legs.push({ path: [stop.door, { x: stop.cx, z: 0 }] });
+    });
+    legs.push({ path: [{ x: 17.5, z: 0 }, { x: 17.5, z: 2.7 }, { x: 17.5, z: 8.2 },
+      { x: 17.5, z: 10.95 }], final: true });
+    owner.mode = 'standing'; owner.atHome = false;
+    directorTour = { owner: owner, legs: legs, legIdx: 0, phase: 'standing',
+      path: null, idx: 0, timer: 0, stop: null, demo: !!demo, paused: false };
+    var btn = document.getElementById('tourBtn');
+    if (btn) { btn.disabled = true; btn.textContent = 'Director tour running\u2026'; }
+    showToast((demo ? 'Director tour (demo) \u2014 ' : 'Director tour \u2014 ') +
+      OWNER.name + ' is reviewing every project room');
+  }
+  function endDirectorTour() {
+    var owner = directorTour.owner;
+    animatedAgents.forEach(hideSpeech);
+    owner.mode = 'seated'; owner.atHome = true;
+    setAgentYawWorld(owner, Math.PI);
+    directorTour = null;
+    var btn = document.getElementById('tourBtn');
+    if (btn) { btn.disabled = false; btn.textContent = 'Director tour'; }
+    showToast(OWNER.name + ' finished the review tour and is back in the cabin');
+  }
+  function updateDirectorTour(dt, t) {
+    if (!directorTour) return;
+    var tour = directorTour, owner = tour.owner;
+    /* permission queue pauses the tour politely */
+    var waiting = permissionWalks.some(function (pw) { return pw.phase === 'waiting'; });
+    if (waiting && tour.phase !== 'ask' && tour.phase !== 'reply') {
+      if (!tour.paused) {
+        tour.paused = true;
+        showSpeech(owner, 'One moment \u2014 a permission request comes first.', 'speech', 1);
+        showToast('Director tour paused \u2014 permission request waiting');
+      }
+      owner.mode = 'waiting';
+      return;
+    }
+    if (tour.paused) { tour.paused = false; hideSpeech(owner); owner.mode = 'walking'; }
+    var followEl = document.getElementById('tourFollow');
+    if (followEl && followEl.checked) {
+      var wp0 = agentWorldPos(owner);
+      if (viewMode === 'top') {
+        topCam.target.x += (wp0.x - topCam.target.x) * Math.min(1, dt * 3);
+        topCam.target.z += (wp0.z - topCam.target.z) * Math.min(1, dt * 3);
+        if (topCam.dist > 30) topCam.dist = 30;
+      } else if (viewMode === 'walk' && !camAnim) {
+        var back = 2.4, yaw = owner.yawWorld || 0;
+        player.x = wp0.x - Math.sin(yaw) * back;
+        player.z = wp0.z - Math.cos(yaw) * back;
+        player.yaw = Math.atan2(-(wp0.x - player.x), -(wp0.z - player.z));
+      }
+    }
+    if (tour.phase === 'standing') {
+      owner.stand = Math.min(1, owner.stand + dt / 0.7);
+      if (owner.stand >= 1) { tour.phase = 'nextLeg'; }
+      return;
+    }
+    if (tour.phase === 'nextLeg') {
+      var leg = tour.legs[tour.legIdx];
+      if (!leg) { tour.phase = 'sitting'; return; }
+      tour.leg = leg; tour.path = leg.path; tour.idx = 0;
+      tour.phase = 'walking'; owner.mode = 'walking';
+      return;
+    }
+    if (tour.phase === 'walking') {
+      var holder = { an: owner, path: tour.path, idx: tour.idx };
+      var done = moveAlongPath(holder, dt);
+      tour.idx = holder.idx;
+      if (done) {
+        if (tour.leg.stop) {
+          tour.stop = tour.leg.stop;
+          tour.phase = 'ask'; tour.timer = 2.4; owner.mode = 'waiting';
+          turnAgentToward(owner, tour.stop.side < 0 ? Math.PI : 0, 1);
+          showSpeech(owner, 'Update please \u2014 where are we on ' + tour.stop.project + '?', 'speech', 1);
+        } else if (tour.leg.final) {
+          tour.phase = 'sitting'; owner.mode = 'sitting';
+        } else {
+          tour.legIdx++; tour.phase = 'nextLeg';
+        }
+      }
+      return;
+    }
+    if (tour.phase === 'ask' || tour.phase === 'reply') {
+      var agent = findAgent(tour.stop.agentId);
+      var an = agent ? agentAnimFor(agent) : null;
+      tour.timer -= dt;
+      if (tour.phase === 'reply') {
+        owner.head.rotation.x = Math.abs(Math.sin(t * 3.2)) * 0.16; /* nodding */
+      }
+      if (tour.timer > 0) return;
+      if (tour.phase === 'ask') {
+        hideSpeech(owner);
+        tour.phase = 'reply'; tour.timer = 3.6;
+        if (an && agent) {
+          an.greetUntil = t + 2.5; /* wave while replying */
+          showSpeech(an, tourReply(agent), 'speech', 1);
+        }
+      } else {
+        if (an) hideSpeech(an);
+        owner.head.rotation.x = 0.03;
+        showSpeech(owner, 'Good. Keep going \u2014 tell me if you get blocked.', 'speech', 1);
+        tour.legIdx++;
+        tour.phase = 'thanks'; tour.timer = 1.4;
+      }
+      return;
+    }
+    if (tour.phase === 'thanks') {
+      tour.timer -= dt;
+      if (tour.timer <= 0) { hideSpeech(owner); tour.phase = 'nextLeg'; }
+      return;
+    }
+    if (tour.phase === 'sitting') {
+      turnAgentToward(owner, Math.PI, dt);
+      owner.stand = Math.max(0, owner.stand - dt / 0.7);
+      if (owner.stand <= 0) endDirectorTour();
+    }
+  }
+  var tourBtnEl = document.getElementById('tourBtn');
+  if (tourBtnEl) tourBtnEl.addEventListener('click', function () { startDirectorTour(false); });
+  if (CFG.demoTour) setTimeout(function () { startDirectorTour(true); }, 9000);
+
   /* ================= CCTV cameras + owner big screen =================
      Real rendered views of the 3D scene from each room camera.
      Big-screen tiles update in rotation (one tile at a time) so the
      grid never tanks the frame rate; the full-screen camera updates
      a few times per second. */
+  /* Packed-room CCTV: camera inside the room, tight FOV, far plane
+     clipped just past the back wall (cctvFrame in office-life.js), and
+     the render temporarily restores full-height opaque walls/ceiling
+     (top view shrinks them) + hides exterior cars/sky, so a feed can
+     never show through the room to the road or neighbours. */
   var CAMERAS = [];
-  AGENTS.forEach(function (a) {
-    CAMERAS.push({ name: a.project, agentId: a.id,
-      pos: new THREE.Vector3(a.cx + (a.side < 0 ? 3.95 : -3.95), 2.55, a.side * 2.65),
-      look: new THREE.Vector3(a.cx, 0.95, a.side * 10.2) });
+  AGENTS.filter(function (a) { return !a.deskIndex; }).forEach(function (a) {
+    CAMERAS.push(Object.assign({ name: a.project, agentId: a.id },
+      cctvFrame('project', { cx: a.cx, side: a.side })));
   });
-  CAMERAS.push({ name: OWNER_OFFICE_LABEL, special: 'owner',
-    pos: new THREE.Vector3(13.55, 2.55, 2.65), look: new THREE.Vector3(17.6, 1.0, 9.6) });
-  CAMERAS.push({ name: 'Rest Room', desc: 'Done and idle agents rest and game here.',
-    pos: new THREE.Vector3(4.55, 2.55, 2.65), look: new THREE.Vector3(8.8, 0.8, 9.2) });
-  CAMERAS.push({ name: 'Canteen', desc: 'Tables, counter and vending machine.',
-    pos: new THREE.Vector3(-14.5, 2.55, -4.5), look: new THREE.Vector3(-18.6, 0.8, -9.2) });
-  CAMERAS.push({ name: 'Research Room', desc: 'Whiteboard, books and monitors ready.',
-    pos: new THREE.Vector3(-14.5, 2.55, 4.5), look: new THREE.Vector3(-18.6, 0.8, 9.2) });
-  CAMERAS.push({ name: 'Lobby', desc: 'Reception at ' + CFG.company + '.',
-    pos: new THREE.Vector3(-14.6, 2.55, 3.6), look: new THREE.Vector3(-19.5, 1.0, -0.8) });
-  CAMERAS.push({ name: 'Hallway', desc: 'Hallway to every project room and the owner cabin.',
-    pos: new THREE.Vector3(21.4, 2.7, 0), look: new THREE.Vector3(-6, 1.1, 0) });
+  CAMERAS.push(Object.assign({ name: OWNER_OFFICE_LABEL, special: 'owner' },
+    cctvFrame('owner', { cx: OWNER_OFFICE.cx, side: 1 })));
+  CAMERAS.push(Object.assign({ name: 'Rest Room', desc: 'Done and idle agents rest and game here.' },
+    cctvFrame('rest', { cx: LOUNGE.cx, side: 1 })));
+  CAMERAS.push(Object.assign({ name: 'Canteen', desc: 'Tables, counter and vending machine.' },
+    cctvFrame('canteen')));
+  CAMERAS.push(Object.assign({ name: 'Research Room', desc: 'Whiteboard, books and monitors ready.' },
+    cctvFrame('research')));
+  CAMERAS.push(Object.assign({ name: 'Meeting Room', desc: 'Reviews, gates and decisions.' },
+    cctvFrame('meeting')));
+  CAMERAS.push(Object.assign({ name: 'Lobby', desc: 'Reception at ' + CFG.company + '.' },
+    cctvFrame('lobby')));
+  CAMERAS.push(Object.assign({ name: 'Hallway', desc: 'Hallway to every project room and the owner cabin.' },
+    cctvFrame('hallway')));
   var camRT = new THREE.WebGLRenderTarget(320, 200);
-  var camView = new THREE.PerspectiveCamera(56, 320 / 200, 0.08, 80);
+  var camView = new THREE.PerspectiveCamera(50, 320 / 200, 0.1, 16);
   var camTileCanvas = document.createElement('canvas');
   camTileCanvas.width = 320; camTileCanvas.height = 200;
   var camPixels = new Uint8Array(320 * 200 * 4);
@@ -3758,18 +4034,30 @@ export function startOffice(CFG) {
     var hidden = [];
     topOnlySprites.forEach(function (sp) { if (sp.visible) { sp.visible = false; hidden.push(sp); } });
     animatedAgents.forEach(function (an) {
-      [an.label, an.bubble, an.permBubble].forEach(function (sp) {
-        if (sp.visible) { sp.visible = false; hidden.push(sp); }
+      [an.label, an.bubble, an.permBubble, an.greetBubble, an.speechBubble].forEach(function (sp) {
+        if (sp && sp.visible) { sp.visible = false; hidden.push(sp); }
       });
     });
-    camView.position.copy(cam.pos);
-    camView.lookAt(cam.look);
+    /* packed room: full opaque walls/ceiling for the feed, exterior hidden */
+    var savedBlend = topBlend;
+    if (savedBlend !== 0) applyTopBlend(0);
+    if (skyDome.visible) { skyDome.visible = false; hidden.push(skyDome); }
+    movingCars.forEach(function (car) {
+      if (car.g.visible) { car.g.visible = false; hidden.push(car.g); }
+    });
+    camView.fov = cam.fov || 50;
+    camView.near = cam.near || 0.1;
+    camView.far = cam.far || 16;
+    camView.updateProjectionMatrix();
+    camView.position.set(cam.pos.x, cam.pos.y, cam.pos.z);
+    camView.lookAt(cam.look.x, cam.look.y, cam.look.z);
     var prevTarget = renderer.getRenderTarget();
     renderer.setRenderTarget(camRT);
     renderer.render(scene, camView);
     renderer.readRenderTargetPixels(camRT, 0, 0, 320, 200, camPixels);
     renderer.setRenderTarget(prevTarget);
     hidden.forEach(function (sp) { sp.visible = true; });
+    if (savedBlend !== 0) applyTopBlend(savedBlend);
     var ctx = camTileCanvas.getContext('2d');
     var img = ctx.createImageData(320, 200);
     var rowBytes = 320 * 4;
@@ -3967,6 +4255,7 @@ export function startOffice(CFG) {
     try {
       updatePermissionWalk(animDt);
       updateActivities(animDt);
+      updateDirectorTour(animDt, t);
       updateAssistant(animDt);
       if (camAnim) {
         camAnim.t += animDt;
@@ -4053,6 +4342,7 @@ export function startOffice(CFG) {
       }
       updateAgents(dt, t);
       updateGreeting(t);
+      updateSpeech(t);
       /* crossroads lights: 10s cycle, EW green -> amber -> NS green -> amber */
       var lightPhase = t % 10;
       var ewState = lightPhase < 4 ? 2 : lightPhase < 4.8 ? 1 : 0;
@@ -4262,6 +4552,9 @@ export function startOffice(CFG) {
         startPermissionWalk(a, false);
       } else if (patch.activity === 'desk') {
         returnToDesk(a, patch.label || a.project);
+      } else if (!patch.activity && (patch.state === 'quiet' || patch.state === 'done')) {
+        /* stopped/done: rest room, never seated typing at the desk */
+        goActivity(a, 'gaming', patch.label || (a.project + ' \u00b7 ' + patch.state));
       } else if (patch.activity) {
         goActivity(a, patch.activity, patch.label || a.project);
       }

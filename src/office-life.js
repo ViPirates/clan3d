@@ -1,0 +1,193 @@
+// Clan3D office-life rules — pure module (browser + Node tests).
+// Speech lines, director tour order, CCTV framing, window plan and
+// live-agent staleness. Lines are derived from the agent's real
+// task/activity/state; social lines are conversation only and never
+// claim progress that the data does not support.
+
+export const STALE_DEFAULT_MS = 5 * 60 * 1000;
+
+function cleanTask(task) {
+  return String(task || "").replace(/\s+/g, " ").trim().replace(/\.+$/, "");
+}
+
+// Rotating walk-view lines for one agent. First line greets, then a
+// think-bubble about the real task, then an activity-fitting line.
+export function speechLines(agent, activity) {
+  const name = agent.agentName || agent.name || agent.project || "Agent";
+  const project = agent.project || "this project";
+  const task = cleanTask(agent.task);
+  const state = agent.state || agent.status || "working";
+  const act = activity || agent.activity || "desk";
+  const lines = [];
+  if (agent.id === "owner") {
+    lines.push({ kind: "speech", text: `Hello! I'm ${name}. Approvals and final decisions happen here.` });
+    lines.push({ kind: "think", text: "Checking every project — updates, blockers, permissions…" });
+    lines.push({ kind: "speech", text: "Tap Director tour and I'll walk every room for a review." });
+    return lines;
+  }
+  if (agent.id === "assistant") {
+    lines.push({ kind: "speech", text: `Hello! I'm ${name}, coordinating the agents in this office.` });
+    lines.push({ kind: "think", text: "Watching the permission queue and who needs help…" });
+    return lines;
+  }
+  if (state === "permission" || act === "permission") {
+    lines.push({ kind: "speech", text: `Hi, I'm ${name} from ${project}. I need a decision.` });
+    lines.push({ kind: "think", text: cleanTask(agent.permissionRequest) || task || "Waiting for permission…" });
+    return lines;
+  }
+  if (act === "gaming" || act === "rest") {
+    lines.push({ kind: "speech", text: `Hi! I'm ${name}. Do you wanna play?` });
+    lines.push({ kind: "speech", text: state === "done"
+      ? "My task is done — recharging before the next one."
+      : "Taking a break in the rest room. One more race?" });
+    if (task) lines.push({ kind: "think", text: `Last task: ${task}…` });
+    return lines;
+  }
+  if (act === "canteen") {
+    lines.push({ kind: "speech", text: `Hello! ${name} here — coffee break. Want one?` });
+    if (task) lines.push({ kind: "think", text: `Back to it soon: ${task}…` });
+    return lines;
+  }
+  if (act === "research") {
+    lines.push({ kind: "speech", text: `Hi, I'm ${name} from ${project}. Researching right now.` });
+    lines.push({ kind: "think", text: task ? `Digging into: ${task}…` : "Comparing sources before I build anything…" });
+    return lines;
+  }
+  if (act === "meeting") {
+    lines.push({ kind: "speech", text: `Hello! ${name} — we're in a review meeting.` });
+    if (task) lines.push({ kind: "think", text: `Reviewing: ${task}…` });
+    return lines;
+  }
+  if (state === "done") {
+    lines.push({ kind: "speech", text: `Hi, I'm ${name} from ${project}. My work is done.` });
+    if (task) lines.push({ kind: "think", text: `Finished: ${task}.` });
+    lines.push({ kind: "speech", text: "Waiting for the next task — or a game in the rest room." });
+    return lines;
+  }
+  if (state === "quiet") {
+    lines.push({ kind: "speech", text: `Hello, I'm ${name} from ${project}. I'm quiet right now.` });
+    lines.push({ kind: "think", text: task ? `Last task: ${task}. No new event yet.` : "No task running right now." });
+    return lines;
+  }
+  // working at desk (default)
+  lines.push({ kind: "speech", text: `Hi! I'm ${name}, working on ${project}.` });
+  lines.push({ kind: "think", text: task ? `${task}…` : "Working through the current task…" });
+  lines.push({ kind: "speech", text: "Ask me for status any time — tap Talk." });
+  return lines;
+}
+
+export function tourReply(agent) {
+  const task = cleanTask(agent.task);
+  const state = agent.state || agent.status || "working";
+  if (state === "permission")
+    return `Blocked — I need a decision: ${cleanTask(agent.permissionRequest) || task || "permission"}.`;
+  if (state === "done") return task ? `Done: ${task}. Ready for the next task.` : "Done and ready for the next task.";
+  if (state === "quiet") return task ? `Quiet right now. Last task: ${task}.` : "Quiet right now, no task running.";
+  return task ? `Working on: ${task}.` : "Working — no blocker right now.";
+}
+
+// Director tour stops: one per project room (main-desk agent), in slot
+// order, skipping rooms with no agent. Path goes cabin -> hallway ->
+// door -> inside stop facing the agent, then back the same way.
+export function tourStops(agents, slots) {
+  const mains = (agents || []).filter(a => !a.deskIndex && a.id !== "owner" && a.id !== "assistant");
+  const seen = new Set();
+  const stops = [];
+  for (const a of mains) {
+    const slot = a.roomSlot != null ? a.roomSlot : stops.length;
+    if (seen.has(slot)) continue;
+    seen.add(slot);
+    const s = slots[slot] || { side: a.side || -1, cx: a.cx || 0 };
+    stops.push({
+      agentId: a.id, project: a.project, cx: s.cx, side: s.side,
+      door: { x: s.cx, z: s.side * 2.7 },
+      inside: { x: s.cx, z: s.side * 7.6 },
+      agentHome: { x: s.cx, z: s.side * 10.55 },
+    });
+  }
+  return stops.sort((p, q) => (p.side - q.side) || (p.cx - q.cx));
+}
+
+// CCTV framing: camera INSIDE the room near the door corner, tight FOV,
+// far plane clipped just past the back wall so exterior roads/cars and
+// neighbouring buildings can never render in the feed. Room bounds:
+// project rooms x cx±4.45, z side*2..side*12 (back wall at |z|=12).
+export function cctvFrame(kind, slot) {
+  if (kind === "project" || kind === "owner" || kind === "rest") {
+    const cx = slot.cx, side = slot.side;
+    return {
+      pos: { x: cx + (side < 0 ? 3.7 : -3.7), y: 2.6, z: side * 3.1 },
+      look: { x: cx - (side < 0 ? 0.4 : -0.4), y: 0.85, z: side * 9.4 },
+      fov: 50, near: 0.1, far: 16,
+      bounds: { minX: cx - 4.45, maxX: cx + 4.45, minZ: Math.min(side * 2, side * 12), maxZ: Math.max(side * 2, side * 12) },
+    };
+  }
+  if (kind === "canteen") return { pos: { x: -14.6, y: 2.6, z: -4.6 }, look: { x: -18.8, y: 0.8, z: -10.6 }, fov: 50, near: 0.1, far: 15,
+    bounds: { minX: -22, maxX: -14, minZ: -12, maxZ: -4 } };
+  if (kind === "research") return { pos: { x: -14.6, y: 2.6, z: 4.6 }, look: { x: -18.8, y: 0.8, z: 10.6 }, fov: 50, near: 0.1, far: 15,
+    bounds: { minX: -22, maxX: -14, minZ: 4, maxZ: 12 } };
+  if (kind === "meeting") return { pos: { x: -14.5, y: 2.5, z: -1.9 }, look: { x: -17.6, y: 0.9, z: -3.6 }, fov: 52, near: 0.1, far: 9,
+    bounds: { minX: -19.2, maxX: -14, minZ: -4, maxZ: -1.4 } };
+  if (kind === "lobby") return { pos: { x: -14.6, y: 2.6, z: 3.4 }, look: { x: -19.8, y: 0.9, z: -0.6 }, fov: 50, near: 0.1, far: 14,
+    bounds: { minX: -22, maxX: -14, minZ: -4, maxZ: 4 } };
+  // hallway: inside the corridor, far clipped before the lobby exterior
+  return { pos: { x: 21.3, y: 2.65, z: 0 }, look: { x: -4, y: 1.0, z: 0 }, fov: 48, near: 0.1, far: 34,
+    bounds: { minX: -14, maxX: 22, minZ: -2, maxZ: 2 } };
+}
+
+export function frameIsPacked(frame) {
+  const b = frame.bounds;
+  const inside = frame.pos.x >= b.minX && frame.pos.x <= b.maxX &&
+    frame.pos.z >= b.minZ && frame.pos.z <= b.maxZ;
+  const diag = Math.hypot(b.maxX - b.minX, b.maxZ - b.minZ);
+  return inside && frame.far <= diag + 4 && frame.fov <= 56;
+}
+
+// Interior window plan per room (local back-wall coordinates).
+// screen = the board/TV span on the same wall the window must not overlap.
+export const WINDOW_PLAN = [
+  { room: "project", center: -3.15, width: 1.9, screenCenter: 0, screenWidth: 3.48 },
+  { room: "project", center: 3.15, width: 1.9, screenCenter: 0, screenWidth: 3.48 },
+  { room: "rest", center: -3.15, width: 1.9, screenCenter: 0, screenWidth: 3.6 },
+  { room: "rest", center: 3.15, width: 1.9, screenCenter: 0, screenWidth: 3.6 },
+  { room: "owner", center: -3.2, width: 2.0, screenCenter: 0, screenWidth: 4.1 },
+  { room: "owner", center: 3.2, width: 2.0, screenCenter: 0, screenWidth: 4.1 },
+  { room: "canteen", center: 2.7, width: 1.8, screenCenter: -0.9, screenWidth: 3.34 },
+  { room: "canteen", center: -3.35, width: 1.2, screenCenter: -0.9, screenWidth: 3.34 },
+  { room: "research", center: 0, width: 1.9, screenCenter: 0, screenWidth: 0 },
+  { room: "meeting", center: -2.4, width: 1.2, screenCenter: 0, screenWidth: 2.55 },
+  { room: "meeting", center: 2.4, width: 1.2, screenCenter: 0, screenWidth: 2.55 },
+];
+
+export function windowOverlapsScreen(w) {
+  if (!w.screenWidth) return false;
+  const a1 = w.center - w.width / 2, a2 = w.center + w.width / 2;
+  const b1 = w.screenCenter - w.screenWidth / 2, b2 = w.screenCenter + w.screenWidth / 2;
+  return a1 < b2 && b1 < a2;
+}
+
+// Live staleness: a working agent with no event for timeoutMs is stale
+// and must be shown Quiet (never typing/working) with "last event Xm ago".
+export function staleInfo(agent, nowMs, timeoutMs = STALE_DEFAULT_MS) {
+  const last = agent.lastEventAt || agent.lastSeen;
+  const lastMs = last ? Date.parse(last) : NaN;
+  if (!Number.isFinite(lastMs)) return { stale: false, ageMs: null, label: "" };
+  const ageMs = Math.max(0, nowMs - lastMs);
+  const mins = Math.floor(ageMs / 60000);
+  const label = mins < 1 ? "last event just now" : `last event ${mins}m ago`;
+  const status = agent.status || agent.state;
+  return { stale: status === "working" && ageMs > timeoutMs, ageMs, label };
+}
+
+export function markStaleAgents(agents, nowMs, timeoutMs = STALE_DEFAULT_MS) {
+  const changed = [];
+  for (const a of Object.values(agents || {})) {
+    const info = staleInfo(a, nowMs, timeoutMs);
+    a.lastEventLabel = info.label;
+    if (info.stale) {
+      a.status = "quiet"; a.activity = "quiet"; a.stale = true;
+      changed.push(a.id);
+    }
+  }
+  return changed;
+}

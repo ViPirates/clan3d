@@ -54,6 +54,8 @@ export function applyEvent(state, rawEvent) {
   if (e.task !== undefined) a.task = String(e.task);
   if (e.tool !== undefined) a.tool = String(e.tool);
   a.lastSeen = e.timestamp;
+  a.lastEventAt = e.timestamp;
+  a.stale = false;
 
   switch (e.type) {
     case "agent.started":

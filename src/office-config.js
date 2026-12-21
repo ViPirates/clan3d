@@ -59,6 +59,7 @@ function baseOffice(fields) {
     activityNote: fields.activityNote || "",
     meetingLines: fields.meetingLines || [],
     mode: fields.mode, allocation: fields.allocation || null,
+    demoTour: !!fields.demoTour,
   };
 }
 
@@ -73,7 +74,7 @@ export function demoOfficeConfig() {
     ["Design Studio", "assets · sample", "Pixel", "working", "Brand refresh", "Refreshing icons and the marketing site hero (demo task).", 1975000, "design"],
   ];
   return baseOffice({
-    mode: "demo", company: "Demo Clan HQ", badge: "DEMO · SAMPLE CLAN · NOT REAL AGENTS",
+    mode: "demo", demoTour: true, company: "Demo Clan HQ", badge: "DEMO · SAMPLE CLAN · NOT REAL AGENTS",
     dataLabel: "Demo sample data", camTimeLabel: "DEMO",
     creditsAsOf: "demo sample",
     owner: { name: "Alex", title: "Founder" }, assistant: { name: "Aria" },

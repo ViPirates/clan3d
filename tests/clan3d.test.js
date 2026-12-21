@@ -457,3 +457,72 @@ test("owner: events feed + office config, credits never invented", () => {
   assert.ok(cfg.feed.some(f => f.includes("Pushed 2")));
   assert.match(cfg.badge, /OWNER VIEW/);
 });
+
+// ---------- Direct entry: no landing form ----------
+import { resolveEntry, parseStoredSelection, selectionForRoute } from "../src/route.js";
+
+test("entry: root with nothing stored opens demo office directly", () => {
+  const root = parseLocationRoute({ hostname: "vipirates.github.io",
+    pathname: "/clan3d/", search: "" });
+  assert.equal(root.route, null);
+  assert.deepEqual(resolveEntry({ route: root.route, stored: null }),
+    { kind: "demo", route: null });
+  assert.equal(resolveEntry({ route: null, stored: "" }).kind, "demo");
+  assert.equal(resolveEntry({ route: null, stored: "not json" }).kind, "demo");
+  assert.equal(resolveEntry({ route: null, stored: '{"demo":true}' }).kind, "demo");
+});
+
+test("entry: root reopens last selected owner/repo office", () => {
+  const stored = JSON.stringify(selectionForRoute(parseGitHubPath("/ViPirates")));
+  const e = resolveEntry({ route: null, stored });
+  assert.equal(e.kind, "route");
+  assert.equal(e.route.view, "owner"); assert.equal(e.route.owner, "ViPirates");
+  const repoStored = JSON.stringify(selectionForRoute(
+    parseGitHubPath("/facebook/react/blob/main/README.md")));
+  const r = resolveEntry({ route: null, stored: repoStored });
+  assert.equal(r.route.repo, "react"); assert.equal(r.route.view, "blob");
+  assert.equal(r.route.filePath, "README.md");
+});
+
+test("entry: URL route always wins over stored selection and demo", () => {
+  const stored = JSON.stringify({ owner: "someone", repo: "else", view: "office" });
+  for (const [pathname, search, view] of [
+    ["/clan3d/ViPirates", "", "owner"],
+    ["/clan3d/facebook/react", "", "office"],
+    ["/clan3d/facebook/react/blob/main/README.md", "", "blob"],
+    ["/clan3d/", "?owner=ViPirates", "owner"],
+    ["/clan3d/", "?repo=facebook/react", "office"],
+  ]) {
+    const { route } = parseLocationRoute(
+      { hostname: "vipirates.github.io", pathname, search });
+    const e = resolveEntry({ route, stored });
+    assert.equal(e.kind, "route", pathname + search);
+    assert.equal(e.route.view, view, pathname + search);
+  }
+  assert.equal(resolveEntry({ route: null, stored, forceDemo: true }).kind, "demo");
+});
+
+test("entry: stored selection is validated, bad data falls back to demo", () => {
+  assert.equal(parseStoredSelection(null), null);
+  assert.equal(parseStoredSelection({ owner: "-bad", repo: "x" }), null);
+  assert.equal(parseStoredSelection({ owner: "settings", repo: "x" }), null);
+  assert.equal(parseStoredSelection({ owner: "acme", repo: ".." }), null);
+  assert.deepEqual(parseStoredSelection({ demo: true }), { demo: true });
+  const cleaned = parseStoredSelection(
+    { owner: "acme", repo: "widgets.git", view: "bogus", refSegments: "no" });
+  assert.equal(cleaned.repo, "widgets"); assert.equal(cleaned.view, "office");
+  assert.deepEqual(cleaned.refSegments, []);
+});
+
+test("entry: index has no landing form gate, HUD search/help/demo instead", () => {
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  assert.ok(!html.includes('id="landing"'), "landing section removed");
+  assert.ok(!html.includes("repoForm"), "repo form removed");
+  assert.ok(!html.includes("Scan &amp; open office"), "scan-gate button removed");
+  for (const id of ["clanSearchBtn", "clanDemoBtn", "clanHelpBtn", "scanOverlay"])
+    assert.ok(html.includes(`id="${id}"`), id);
+  const main = readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
+  assert.ok(main.includes("resolveEntry"), "boot uses entry resolver");
+  assert.ok(main.includes("clan3d.lastSelection"), "selection remembered");
+  assert.ok(!main.includes('$("#landing")'), "no landing toggling");
+});

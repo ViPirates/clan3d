@@ -7,7 +7,7 @@ import * as THREE from "three";
 import { demoConfig, validateConfig } from "./config.js";
 import { fetchRepoScan, fetchRepoConfig, fetchOwnerScan, LANG_COLORS, roomForPath } from "./github.js";
 import { parseLocationRoute, parseSwapInput, swapUrlFor, bookmarkletCode,
-  resolveRefSegments } from "./route.js";
+  resolveRefSegments, resolveEntry, selectionForRoute, ENTRY_MARKER } from "./route.js";
 import { demoOfficeConfig, scanToOfficeConfig, configToOfficeConfig, ownerToOfficeConfig, engineActivityFor, esc } from "./office-config.js";
 import { applyEvent } from "./events.js";
 
@@ -23,16 +23,17 @@ let demoTimer = null, eventSource = null, socket = null;
 // github.com for this host in any repo URL (deep paths included).
 const { route: bootRoute, basePath } = parseLocationRoute(location);
 const swapOrigin = location.origin;
-$("#swapExample").textContent =
-  `${location.host}${basePath.replace(/\/$/, "")}/facebook/react`;
-$("#swapExampleOwner").textContent =
-  `${location.host}${basePath.replace(/\/$/, "")}/facebook`;
 const bmCode = bookmarkletCode(swapOrigin, basePath);
-$("#bookmarklet").href = bmCode;
-$("#copyBookmarklet").onclick = async () => {
-  try { await navigator.clipboard.writeText(bmCode); toast("Bookmarklet code copied — save it as a bookmark URL"); }
-  catch { prompt("Copy the bookmarklet code:", bmCode); }
-};
+console.info(ENTRY_MARKER); // direct-office entry, no landing form
+// Last owner/repo the user opened; root reopens it directly.
+const SELECTION_KEY = "clan3d.lastSelection";
+let currentMode = null; // "demo" | "owner" | "repo"
+function rememberSelection(sel) {
+  try { localStorage.setItem(SELECTION_KEY, JSON.stringify(sel)); } catch {}
+}
+function storedSelection() {
+  try { return localStorage.getItem(SELECTION_KEY); } catch { return null; }
+}
 
 async function bootOffice(officeCfg) {
   if (engineStarted) return;
@@ -47,7 +48,8 @@ function toast(msg) {
 
 // ---------- Demo ----------
 function startDemo() {
-  clanState = null;
+  currentMode = "demo";
+  clanState = null; ownerState = null;
   $("#clanFilesBtn").hidden = true; $("#clanScanBtn").hidden = true;
   $("#clanReposBtn").hidden = true; $("#clanOwnerBtn").hidden = true;
   bootOffice(demoOfficeConfig()).then(() => {
@@ -78,7 +80,6 @@ const OWNER_STEPS = [
 ];
 let activeSteps = SCAN_STEPS;
 function showScan(owner, repo) {
-  $("#landing").hidden = true;
   const ov = $("#scanOverlay"); ov.hidden = false;
   activeSteps = repo ? SCAN_STEPS : OWNER_STEPS;
   $("#scanTitle").textContent = repo ? `Scanning ${owner}/${repo}…`
@@ -116,6 +117,8 @@ async function openRepo(route) {
       fetchRepoConfig(owner, repo, route.branch),
     ]);
     clanState = clan;
+    currentMode = "repo";
+    rememberSelection(selectionForRoute(route));
     let officeCfg = scanToOfficeConfig(clan);
     if (rawConfig) {
       const v = validateConfig(rawConfig);
@@ -148,8 +151,7 @@ async function openRepo(route) {
     focusRoute(route, clan);
   } catch (e) {
     $("#scanOverlay").hidden = true;
-    $("#landing").hidden = false;
-    $("#landingError").textContent = e.message;
+    showEntryError(e.message, route);
   }
 }
 
@@ -165,6 +167,8 @@ async function openOwner(route) {
     const token = localStorage.getItem("clan3d.githubToken") || "";
     const clan = await fetchOwnerScan(route.owner, token, scanProgress);
     ownerState = clan;
+    currentMode = "owner";
+    rememberSelection(selectionForRoute(route));
     $("#scanOverlay").hidden = true;
     $("#clanReposBtn").hidden = false;
     $("#clanFilesBtn").hidden = true; $("#clanScanBtn").hidden = true;
@@ -181,8 +185,7 @@ async function openOwner(route) {
       toast(`Showing ${clan.listedRepos} of ${clan.totalRepos} repos (most recently pushed first)`);
   } catch (e) {
     $("#scanOverlay").hidden = true;
-    $("#landing").hidden = false;
-    $("#landingError").textContent = e.message;
+    showEntryError(e.message, route);
   }
 }
 function openRoute(route) {
@@ -407,27 +410,112 @@ function connectEvents(url) {
   } catch { toast("Could not connect to that events URL"); }
 }
 
-// ---------- Wiring + boot ----------
-$("#repoForm").onsubmit = (e) => {
-  e.preventDefault();
-  const route = parseSwapInput($("#repoInput").value);
-  if (route) openRoute(route);
-  else $("#landingError").textContent =
-    "Enter a username, owner/repo, or any GitHub URL — profile and deep links work too.";
-};
-$("#demoBtn").onclick = () => { $("#landing").hidden = true; if (!engineStarted) startDemo(); };
+// ---------- HUD search / help / demo (no landing form) ----------
+// Switching owner/repo is a compact panel inside the office. Examples and
+// the bookmarklet live in Help — nothing blocks the office on entry.
+function showSearch(prefill = "") {
+  openPanel("Open owner or repo", `
+    <form id="searchForm">
+      <input id="searchInput" type="text" inputmode="url" autocomplete="off" spellcheck="false"
+             placeholder="owner, owner/repo, or any GitHub URL"
+             aria-label="GitHub owner or repository" value="${esc(prefill)}">
+      <button type="submit" class="primary" style="width:100%">Open office</button>
+    </form>
+    <p id="searchError" class="error" role="alert"></p>
+    <p class="hint">Profile URL → one office with all their repos.
+       Repo URL (deep links too) → that project's office.</p>
+    <button id="searchDemoBtn" class="ghostBtn" style="width:100%">Back to demo clan</button>`);
+  $("#searchForm").onsubmit = (e) => {
+    e.preventDefault();
+    const route = parseSwapInput($("#searchInput").value);
+    if (route) { panel.hidden = true; openRoute(route); }
+    else $("#searchError").textContent =
+      "Enter a username, owner/repo, or any GitHub URL — profile and deep links work too.";
+  };
+  $("#searchDemoBtn").onclick = goDemo;
+  $("#searchInput").focus();
+}
+function showHelp() {
+  const host = `${location.host}${basePath.replace(/\/$/, "")}`;
+  openPanel("Clan3D help", `
+    <p><strong>Direct office, no form.</strong> Clan3D scans every file of a
+       GitHub project and builds the office from it: folders become rooms,
+       contributors sit where their commits touched code.</p>
+    <div class="swapBox">
+      <p><strong>The domain swap</strong> — like <code>github.dev</code> or
+         <code>gitdiagram.com</code>: change <code>github.com</code> to this
+         host in any URL and the office opens directly. Deep links work:
+         <code>/tree/&lt;branch&gt;/&lt;folder&gt;</code>,
+         <code>/blob/&lt;branch&gt;/&lt;file&gt;</code>, <code>/issues</code>,
+         <code>/pull</code>, <code>/actions</code>, <code>/releases</code>.</p>
+      <p class="swapExample"><code>github.com/facebook/react</code> → <code>${esc(host)}/facebook/react</code></p>
+      <p class="swapExample"><code>github.com/facebook</code> → <code>${esc(host)}/facebook</code></p>
+      <p class="hint">Repo URL → that project's office. Profile URL → one
+         office with <strong>all</strong> their repos, each repo a room.</p>
+      <p class="hint">One-click swap: drag this bookmarklet to your bookmarks
+         bar, then click it on any GitHub page —
+         <a id="bookmarklet" href="${esc(bmCode)}" draggable="true">Open in Clan3D</a>
+         <button id="copyBookmarklet" type="button" class="mini">Copy bookmarklet code</button></p>
+    </div>
+    <p class="hint">The root link reopens the last owner/repo you opened.
+       Use <strong>Search</strong> to switch, <strong>Demo</strong> for the
+       sample clan. Add a <code>.clan3d.json</code> to name your own agents,
+       or push live events from any provider (Settings).</p>`);
+  $("#copyBookmarklet").onclick = async () => {
+    try { await navigator.clipboard.writeText(bmCode); toast("Bookmarklet code copied — save it as a bookmark URL"); }
+    catch { prompt("Copy the bookmarklet code:", bmCode); }
+  };
+}
+function goDemo() {
+  rememberSelection({ demo: true });
+  panel.hidden = true;
+  if (currentMode === "demo" && engineStarted) { toast("Demo clan office"); return; }
+  if (!engineStarted) { startDemo(); return; }
+  location.href = swapOrigin + basePath + "?demo=1";
+}
+// Scan failed: office (demo) stays the destination, error is a panel over
+// it with retry/search/demo — never a blocking landing form.
+function showEntryError(message, route) {
+  if (!engineStarted) startDemo();
+  const label = route.repo ? `${route.owner}/${route.repo}` : route.owner;
+  openPanel("Could not open that office", `
+    <p class="error" role="alert">${esc(message)}</p>
+    <p class="hint">Tried <strong>${esc(label)}</strong>. Check the name, or
+       add a GitHub token in Settings for private repos / higher limits.</p>
+    <button id="retryEntryBtn" class="primary" style="width:100%">Retry</button>
+    <button id="errorSearchBtn" class="ghostBtn" style="width:100%">Search another owner or repo</button>
+    <button id="errorDemoBtn" class="ghostBtn" style="width:100%">Stay in demo clan</button>`);
+  $("#retryEntryBtn").onclick = () => {
+    panel.hidden = true;
+    location.href = swapUrlFor(swapOrigin, basePath, route);
+  };
+  $("#errorSearchBtn").onclick = () => showSearch(label);
+  $("#errorDemoBtn").onclick = goDemo;
+}
+
+// ---------- Wiring + boot: straight into the office ----------
 $("#clanFilesBtn").onclick = showFiles;
 $("#clanReposBtn").onclick = showRepos;
 $("#clanScanBtn").onclick = showScanSummary;
 $("#clanSettingsBtn").onclick = showSettings;
-$("#clanOpenBtn").onclick = () => { $("#landing").hidden = false; };
+$("#clanSearchBtn").onclick = () => showSearch();
+$("#clanHelpBtn").onclick = showHelp;
+$("#clanDemoBtn").onclick = goDemo;
 
 const params = new URLSearchParams(location.search);
-if (bootRoute) {
-  $("#landing").hidden = true;
-  openRoute(bootRoute);
+const entry = resolveEntry({
+  route: bootRoute,
+  stored: storedSelection(),
+  forceDemo: params.get("demo") === "1",
+});
+if (entry.kind === "route") {
+  openRoute(entry.route);   // /owner, /owner/repo, deep paths, or last selection
 } else {
-  startDemo();   // demo office behind the landing card
+  if (params.get("demo") === "1") {
+    rememberSelection({ demo: true });
+    history.replaceState(null, "", basePath);
+  }
+  startDemo();              // root with nothing stored: demo office, directly
 }
 const eventsUrl = params.get("events") || localStorage.getItem("clan3d.eventsUrl");
 if (eventsUrl) setTimeout(() => connectEvents(eventsUrl), 1500);

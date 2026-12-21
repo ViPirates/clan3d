@@ -125,43 +125,17 @@
 <div id="errBox"></div>
 
 
-  <!-- Clan3D chrome: landing / scan / files / settings (engine HUD above) -->
+  <!-- Clan3D chrome: direct office entry; search/help/files/settings panels (engine HUD above) -->
   <nav id="clanBar">
     <button id="clanOwnerBtn" class="glass" hidden>Owner</button>
     <button id="clanReposBtn" class="glass" hidden>Repos</button>
     <button id="clanFilesBtn" class="glass" hidden>Files</button>
     <button id="clanScanBtn" class="glass" hidden>Scan</button>
-    <button id="clanOpenBtn" class="glass">Open repo</button>
+    <button id="clanSearchBtn" class="glass" aria-label="Open another owner or repo">⌕ Search</button>
+    <button id="clanDemoBtn" class="glass">Demo</button>
+    <button id="clanHelpBtn" class="glass">Help</button>
     <button id="clanSettingsBtn" class="glass">Settings</button>
   </nav>
-  <section id="landing" class="clanCard">
-    <h1>Your project, as a live 3D office.</h1>
-    <p>Paste any GitHub repo — Clan3D <strong>scans every file</strong> and builds the office from your
-       project itself: folders become rooms, languages and dependencies go on the boards,
-       contributors sit where their commits touched code.</p>
-    <form id="repoForm">
-      <input id="repoInput" type="text" inputmode="url" autocomplete="off" spellcheck="false"
-             placeholder="owner, owner/repo, or any GitHub URL" aria-label="GitHub owner or repository">
-      <button type="submit">Scan &amp; open office</button>
-    </form>
-    <div class="swapBox">
-      <p><strong>The domain swap</strong> — like <code>github.dev</code> or <code>gitdiagram.com</code>:
-         change <code>github.com</code> to this host in any repo URL and the office opens.
-         Deep links work too: <code>/tree/&lt;branch&gt;/&lt;folder&gt;</code>,
-         <code>/blob/&lt;branch&gt;/&lt;file&gt;</code>, <code>/issues</code>, <code>/pull</code>,
-         <code>/actions</code>, <code>/releases</code>.</p>
-      <p class="swapExample"><code>github.com/facebook/react</code><span aria-hidden="true"> → </span><code id="swapExample">…/facebook/react</code></p>
-      <p class="swapExample"><code>github.com/facebook</code><span aria-hidden="true"> → </span><code id="swapExampleOwner">…/facebook</code></p>
-      <p class="hint" style="text-align:center">Repo URL → that project's office. Profile URL → one office with <strong>all</strong> their repos, each repo a room.</p>
-      <p class="hint">One-click swap: drag this bookmarklet to your bookmarks bar, then click it
-         on any GitHub repo page —
-         <a id="bookmarklet" href="#" draggable="true">Open in Clan3D</a>
-         <button id="copyBookmarklet" type="button" class="mini">Copy bookmarklet code</button></p>
-    </div>
-    <p class="hint">Add a <code>.clan3d.json</code> to name your own agents, or push live events from any provider.</p>
-    <button id="demoBtn" class="ghost">Watch the demo clan</button>
-    <p id="landingError" class="error" role="alert"></p>
-  </section>
   <section id="scanOverlay" class="clanCard" hidden aria-live="polite">
     <h2 id="scanTitle">Scanning project…</h2>
     <ul id="scanSteps"></ul>

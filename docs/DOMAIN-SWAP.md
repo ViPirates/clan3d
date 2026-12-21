@@ -34,7 +34,7 @@ Branch names with slashes (`feature/foo`) are resolved against the repo's
 real branch list. A branch that does not exist falls back to the default
 branch with a visible notice. Trailing `.git`, query strings and hashes are
 handled. Pasting any of these URLs (or `git@github.com:owner/repo.git`)
-into the landing box works too, and the landing page offers a
+into the HUD **Search** panel works too, and the **Help** panel offers a
 **bookmarklet** — drag "Open in Clan3D" to your bookmarks bar and click it
 on any GitHub repo page to swap the host in one click.
 

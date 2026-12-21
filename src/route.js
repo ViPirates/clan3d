@@ -21,6 +21,7 @@
 // splits branch vs path once the repo's real branch list is known.
 
 export const SWAP_MARKER = "clan3d-domain-swap-v3";
+export const ENTRY_MARKER = "clan3d-direct-office-v5";
 
 // First path segments that are GitHub site pages, never repo owners.
 const RESERVED_OWNERS = new Set([
@@ -270,4 +271,62 @@ export function routeToQuery(route) {
 export function bookmarkletCode(origin, basePath) {
   const target = origin + basePath.replace(/\/$/, "");
   return `javascript:(function(){if(location.hostname==='github.com'||location.hostname==='www.github.com'){location.href='${target}'+location.pathname+location.search+location.hash;}else{alert('Open a github.com repository page first, then use the Clan3D bookmarklet.');}})();`;
+}
+
+// ---------- Direct entry (no landing form) ----------
+// Opening any Clan3D link goes straight into the live office:
+//   /owner[/repo[/deep...]]  -> that office (route from the URL)
+//   /  with a stored selection -> reopen that owner/repo office
+//   /  with nothing stored (or demo chosen) -> demo clan office
+// The stored selection is the last owner/repo the user opened, kept in
+// localStorage by main.js as JSON: a route object, or { demo: true }.
+const ENTRY_VIEWS = new Set(["office", "owner", "tree", "blob", "issues",
+  "pull", "actions", "releases", "commits", "branches", "wiki", "discussions"]);
+
+// Validate a stored selection (object or JSON string). Returns a clean
+// route, { demo: true }, or null when missing/invalid — never throws.
+export function parseStoredSelection(raw) {
+  let v = raw;
+  if (typeof raw === "string") {
+    if (!raw.trim()) return null;
+    try { v = JSON.parse(raw); } catch { return null; }
+  }
+  if (!v || typeof v !== "object") return null;
+  if (v.demo === true) return { demo: true };
+  if (!isValidOwner(v.owner)) return null;
+  if (v.repo == null || v.view === "owner") {
+    return { owner: v.owner, repo: null, view: "owner", number: null,
+      refSegments: [], branch: null, filePath: null, folderPath: null,
+      tag: null, runId: null };
+  }
+  const repo = String(v.repo).replace(/\.git$/i, "");
+  if (!isValidRepo(repo)) return null;
+  return {
+    owner: v.owner, repo,
+    view: ENTRY_VIEWS.has(v.view) ? v.view : "office",
+    number: Number.isFinite(v.number) ? v.number : null,
+    refSegments: Array.isArray(v.refSegments)
+      ? v.refSegments.filter(s => typeof s === "string" && s) : [],
+    branch: typeof v.branch === "string" && v.branch ? v.branch : null,
+    filePath: typeof v.filePath === "string" && v.filePath ? v.filePath : null,
+    folderPath: typeof v.folderPath === "string" && v.folderPath ? v.folderPath : null,
+    tag: typeof v.tag === "string" && v.tag ? v.tag : null,
+    runId: v.runId != null && String(v.runId) ? String(v.runId) : null,
+  };
+}
+
+// What to remember for a route the user successfully opened.
+export function selectionForRoute(route) {
+  return parseStoredSelection(route);
+}
+
+// Decide the office for this page load. URL route always wins; then an
+// explicit demo request; then the stored selection; demo last.
+// Returns { kind: "route", route } or { kind: "demo", route: null }.
+export function resolveEntry({ route = null, stored = null, forceDemo = false } = {}) {
+  if (route) return { kind: "route", route };
+  if (forceDemo) return { kind: "demo", route: null };
+  const sel = parseStoredSelection(stored);
+  if (sel && !sel.demo) return { kind: "route", route: sel };
+  return { kind: "demo", route: null };
 }

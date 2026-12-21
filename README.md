@@ -27,8 +27,10 @@ open its full office). Working/quiet state comes from last-push recency,
 the cabin feed from recent public events, ~4 API requests, session-cached.
 Private repos appear only with your own GitHub token in Settings.
 
-A bookmarklet on the landing page does the swap in one click from any
-GitHub repo page. For the pure swap with no extra segment
+Every link opens **directly in the live office — no landing form**. The root
+link reopens the last owner/repo you opened (or the demo clan first time);
+switch anytime with the HUD **Search** button, return with **Demo**, and find
+swap examples plus a one-click bookmarklet in **Help**. For the pure swap with no extra segment
 (`clan3d.<tld>/facebook/react`), deploy at a domain root — free
 `pages.dev` / `vercel.app` / `netlify.app` subdomain, or a custom domain
 on GitHub Pages / Cloudflare Pages. Full guide, DNS records included:
@@ -52,7 +54,8 @@ npm start          # static server, or open index.html via any static host
 npm test           # unit tests (config, GitHub mapping, event reducer)
 ```
 
-Or just open the hosted page and paste `owner/repo`.
+Or just open the hosted page — it goes straight into the office. Use the
+HUD **Search** button to open any owner/repo.
 
 ## Make it *your* clan — `.clan3d.json`
 
@@ -117,7 +120,7 @@ the right room with the right behaviour. A WebSocket endpoint works as well as S
 Static site, no build step. Vanilla JS modules + Three.js (CDN):
 
 ```
-index.html          landing/scan/files chrome + office HUD
+index.html          direct-entry chrome (search/help/scan/files) + office HUD
 404.html            domain-swap fallback redirect (hosts without rewrites)
 _redirects          SPA fallback for Cloudflare Pages / Netlify
 vercel.json         SPA fallback for Vercel

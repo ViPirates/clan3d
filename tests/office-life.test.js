@@ -395,3 +395,82 @@ test("layout: reception desk shifted back, entrance walkway clear and measured",
     "entrance within greeting range");
   assert.deepEqual(layoutAuditIssues([...SEAT_CATALOGUE, ...WAITING_SPOTS]), []);
 });
+
+test("research: randomised visit plan — books 1-3, laptop, whiteboard", async () => {
+  const { planResearchVisit, researchBubble, RESEARCH_SPOTS } =
+    await import("../src/office-life.js");
+  const seq = (vals) => { let i = 0; return () => vals[i++ % vals.length]; };
+  const books3 = planResearchVisit(seq([0.1, 0.99, 0.1, 0.5]));
+  assert.equal(books3.kind, "books"); assert.equal(books3.books, 3);
+  assert.equal(books3.steps.filter(s => s === "put-back").length, 2);
+  assert.equal(books3.steps.at(-1), "return-book"); // book always returned
+  assert.ok(books3.steps.includes("read-stand") && books3.steps.includes("read-desk"));
+  const books1 = planResearchVisit(seq([0.1, 0.0, 0.9, 0.5]));
+  assert.equal(books1.books, 1);
+  assert.equal(books1.steps.filter(s => s === "put-back").length, 0);
+  assert.equal(planResearchVisit(seq([0.65])).kind, "laptop");
+  assert.equal(planResearchVisit(seq([0.95])).kind, "whiteboard");
+  // distribution over many visits: all three kinds occur, books dominant
+  let seed = 42; const rng = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  const kinds = { books: 0, laptop: 0, whiteboard: 0 };
+  for (let i = 0; i < 600; i++) kinds[planResearchVisit(rng).kind]++;
+  assert.ok(kinds.books > kinds.laptop && kinds.laptop > 0 && kinds.whiteboard > 0, JSON.stringify(kinds));
+  assert.equal(RESEARCH_SPOTS.shelves.length, 2);
+  assert.match(researchBubble("read-desk", "shop-api"), /shop-api/);
+  assert.match(researchBubble("scan", "shop-api"), /Scanning/);
+});
+
+test("parity: research + receptionist + shared office features in every mode", async () => {
+  const { demoOfficeConfig, scanToOfficeConfig, configToOfficeConfig,
+    ownerToOfficeConfig, liveOfficeConfig, engineActivityFor } =
+    await import("../src/office-config.js");
+  const { readFileSync } = await import("node:fs");
+  // demo: research agent present, receptionist default config name
+  const demo = demoOfficeConfig();
+  assert.ok(demo.agents.some(a => a.activity === "research"), "demo research");
+  assert.equal(demo.receptionist.name, "Mia");
+  // .clan3d.json: custom receptionist + research activity honoured
+  const cfg = configToOfficeConfig({ company: "Acme", receptionist: { name: "Zoya" },
+    owner: { name: "Alex", title: "Founder" },
+    agents: [{ id: "n", name: "Nova", role: "Researcher", activity: "research", task: "APIs" }] }, null);
+  assert.equal(cfg.receptionist.name, "Zoya");
+  assert.equal(cfg.agents[0].activity, "research");
+  // live events (any provider incl. Claude adapter + SDKs): research maps through
+  assert.equal(engineActivityFor("research"), "research");
+  let state = { agents: {}, feed: [] };
+  state = applyEvent(state, { type: "agent.started", agentId: "a1", name: "A", project: "p", provider: "claude-code" }).state;
+  state = applyEvent(state, { type: "activity.changed", agentId: "a1", activity: "research", task: "Reading docs" }).state;
+  const live = liveOfficeConfig(state);
+  assert.equal(live.agents[0].activity, "research");
+  assert.equal(live.receptionist.name, "Mia");
+  // owner view: same office/receptionist; working repo agents take
+  // scheduler breaks (research included) via the shared engine
+  const owner = ownerToOfficeConfig({ profile: { login: "acme", name: "Acme", type: "Organization", followers: 1 },
+    repos: [], listedRepos: 0, includesPrivate: false, feed: [],
+    roomRepos: [{ name: "widgets", fullName: "acme/widgets", language: "TypeScript", stars: 1, forks: 0,
+      openIssues: 0, sizeKB: 10, lastPush: "today", basis: "recent push", licence: "MIT",
+      topics: [], description: "Widgets", state: "working", activity: "desk" }] }, "/clan3d");
+  assert.equal(owner.receptionist.name, "Mia");
+  assert.equal(owner.agents[0].state, "working");
+  // repo scan: docs room agent gets research activity (source mapping)
+  const oc = readFileSync(new URL("../src/office-config.js", import.meta.url), "utf8");
+  assert.match(oc, /room\.kind === "docs" \? "research"/);
+  // shared engine features are mode-independent (single engine + config):
+  // parking mirror, doors, windows, receptionist, scheduler, CCTV, tour,
+  // research routine, stale snooze — all present once, used by every mode.
+  const engine = readFileSync(new URL("../src/engine.js", import.meta.url), "utf8");
+  for (const marker of ["startResearchRoutine", "planResearchVisit", "animatedDoor",
+    "WINDOW_OPENINGS", "receptionGreetings", "createActivityScheduler",
+    "withCctvUnitsHidden", "directorTour"])
+    assert.ok(engine.includes(marker), `engine missing ${marker}`);
+  const life = readFileSync(new URL("../src/office-life.js", import.meta.url), "utf8");
+  assert.match(life, /meeting-left/); assert.match(life, /meeting-right/); // parking mirror
+  assert.doesNotMatch(engine, /plant\(scene, 20\.9, 1\.25/); // flower pot gone
+  const main = readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
+  assert.match(main, /snoozeStaleWarning/);
+  // SDKs + Claude adapter can all send research activity
+  for (const f of ["../sdk/clan3d.js", "../sdk/clan3d.py", "../adapters/claude-code/clan3d-hook.mjs"]) {
+    const text = readFileSync(new URL(f, import.meta.url), "utf8");
+    assert.match(text, /research/, f);
+  }
+});

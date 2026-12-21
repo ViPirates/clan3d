@@ -4,7 +4,7 @@
 // No personal names, projects, private tasks or credit numbers are baked in.
 import { createSeatAllocator } from './seats.js';
 import { speechLines, tourReply, tourStops, cctvFrame, controllerVisible, reviewLines, createActivityScheduler, withCctvUnitsHidden, followCamPose, clampFollowPos, createDoorState,
-  TOP_WALL_HEIGHT, TOP_DOOR_HEIGHT, DOOR_PANEL_HEIGHT, receptionGreetings, RECEPTIONIST, WINDOW_OPENINGS, WALL_LINES } from './office-life.js';
+  TOP_WALL_HEIGHT, TOP_DOOR_HEIGHT, DOOR_PANEL_HEIGHT, receptionGreetings, RECEPTIONIST, WINDOW_OPENINGS, WALL_LINES, planResearchVisit, RESEARCH_SPOTS, researchBubble } from './office-life.js';
 const THREE = window.THREE;
 export function startOffice(CFG) {
   'use strict';
@@ -3833,6 +3833,11 @@ export function startOffice(CFG) {
       if (ix >= 0) activityWalks.splice(ix, 1);
       an.activityWalk = null;
     }
+    if (dest.activity !== 'research') {
+      an.researchToken = (an.researchToken || 0) + 1;
+      an.researchPose = null;
+      if (an.book) an.book.visible = false;
+    }
     an.activity = dest.activity;
     an.hasController = !!dest.controller;
     an.mode = 'standing';
@@ -3948,11 +3953,132 @@ export function startOffice(CFG) {
   }
   var ZONE_LABEL = { gaming: 'Rest room', canteen: 'Canteen', research: 'Research room',
                      meeting: 'Meeting room', lobby: 'Lobby sofa' };
+  /* ===== Research-room randomised behaviour (every mode) =====
+     Triggered purely by activity state: any agent arriving at a
+     reserved research seat (demo, repo docs room, owner break,
+     .clan3d.json, live provider event) runs a randomised visit —
+     bookshelf scan/pull/read-standing/put-back x1-3, best book to
+     the desk, or laptop, or whiteboard. Book prop only while
+     carrying/reading; returned after. Seat stays reserved. */
+  function ensureBook(an) {
+    if (an.book) return an.book;
+    var bk = new THREE.Group(); bk.position.set(0, 0.98, 0.44);
+    bk.rotation.x = -0.55; bk.visible = false; an.group.add(bk);
+    var coverM = mat(0x2a7f8f, 0.7), pageM = mat(0xf7f2e4, 0.95);
+    [-1, 1].forEach(function (s) {
+      var half = new THREE.Group(); half.rotation.y = s * 0.32; bk.add(half);
+      rbox(half, 0.26, 0.36, 0.025, 0.01, coverM, s * 0.13, 0, -0.012);
+      rbox(half, 0.24, 0.34, 0.018, 0.008, pageM, s * 0.12, 0, 0.004);
+    });
+    var page = new THREE.Group(); bk.add(page);
+    rbox(page, 0.23, 0.33, 0.006, 0.004, pageM, 0.115, 0, 0.016);
+    an.book = bk; an.bookPage = page;
+    return bk;
+  }
+  function setBook(an, mode) { /* mode: hidden|carry|desk */
+    var bk = ensureBook(an);
+    bk.visible = mode !== 'hidden';
+    an.bookMode = mode;
+    if (mode === 'desk') { bk.position.set(0, 0.66, 0.58); bk.rotation.x = -1.25; }
+    else { bk.position.set(0, 0.98, 0.44); bk.rotation.x = -0.55; }
+  }
+  function researchPath(from, to) {
+    var laneZ = RESEARCH_SPOTS.laneZ, eastX = RESEARCH_SPOTS.eastLaneX;
+    if (to.z > 9.5) { /* to a shelf */
+      return from.z > 8 ? [{ x: from.x, z: laneZ }, { x: to.x, z: laneZ }, to]
+        : [{ x: eastX, z: from.z }, { x: eastX, z: laneZ }, { x: to.x, z: laneZ }, to];
+    }
+    if (from.z > 9.5) { /* shelf back to seat */
+      return to.z > 8 ? [{ x: from.x, z: laneZ }, { x: to.x, z: laneZ }, to]
+        : [{ x: from.x, z: laneZ }, { x: eastX, z: laneZ }, { x: eastX, z: to.z }, to];
+    }
+    /* seat <-> whiteboard via east lane */
+    return from.z > 8
+      ? [{ x: from.x, z: laneZ }, { x: eastX, z: laneZ }, { x: eastX, z: to.z }, to]
+      : [{ x: eastX, z: from.z }, { x: eastX, z: to.z }, to];
+  }
+  function startResearchRoutine(a, seat) {
+    var an = agentAnimFor(a);
+    if (!an || an.activity !== 'research') return;
+    var token = (an.researchToken = (an.researchToken || 0) + 1);
+    var plan = planResearchVisit();
+    an.researchPlan = plan;
+    var alive = function () {
+      return an.researchToken === token && an.activity === 'research' && !permWalkFor(a);
+    };
+    var later = function (sec, fn) {
+      setTimeout(function () { if (alive()) fn(); }, sec * 1000);
+    };
+    var walk = function (to, standing, yaw, next) {
+      var pos = agentWorldPos(an);
+      startActivity(a, { activity: 'research', standing: standing,
+        label: 'Research room \u00b7 ' + a.project, seatYaw: yaw,
+        path: researchPath(pos, to), onArrive: function () { if (alive()) next(); } });
+    };
+    var bubble = function (step, sec) { lifeBubble(an, researchBubble(step, a.project), sec || 6); };
+    if (plan.kind === 'laptop') {
+      an.researchPose = 'laptop'; bubble('laptop', 8);
+      later(plan.readDeskSec, function () { an.researchPose = null; });
+      return;
+    }
+    if (plan.kind === 'whiteboard') {
+      var wb = RESEARCH_SPOTS.whiteboard;
+      walk({ x: wb.x, z: wb.z }, true, wb.yaw, function () {
+        an.researchPose = 'whiteboard'; bubble('whiteboard', 8);
+        later(plan.whiteboardSec, function () {
+          an.researchPose = null;
+          walk({ x: seat.x, z: seat.z }, false, seat.yaw, function () {});
+        });
+      });
+      return;
+    }
+    var shelfBase = RESEARCH_SPOTS.shelves[plan.shelf];
+    var offset = ((Math.abs(an.seed || 0) % 3) - 1) * 0.45; /* no shelf overlap */
+    var shelf = { x: shelfBase.x + offset, z: shelfBase.z };
+    var bookNo = 0;
+    var browse = function () {
+      walk(shelf, true, 0, function () {
+        an.researchPose = 'scan'; bubble('scan');
+        later(plan.scanSec, function () {
+          setBook(an, 'carry'); an.researchPose = 'read-stand'; bubble('pull', 4);
+          later(1.6, function () {
+            bubble('read-stand', plan.readStandSec);
+            later(plan.readStandSec, function () {
+              bookNo++;
+              if (bookNo < plan.books) {
+                setBook(an, 'hidden'); an.researchPose = 'scan'; bubble('put-back', 4);
+                later(1.8, browse);
+              } else {
+                bubble('carry-best', 5); an.researchPose = 'carry';
+                walk({ x: seat.x, z: seat.z }, false, seat.yaw, function () {
+                  setBook(an, 'desk'); an.researchPose = 'read-desk';
+                  bubble('read-desk', 9);
+                  later(plan.readDeskSec, function () {
+                    bubble('return-book', 5); setBook(an, 'carry');
+                    an.researchPose = 'carry';
+                    walk(shelf, true, 0, function () {
+                      setBook(an, 'hidden'); an.researchPose = null;
+                      walk({ x: seat.x, z: seat.z }, false, seat.yaw, function () {});
+                    });
+                  });
+                });
+              }
+            });
+          });
+        });
+      });
+    };
+    browse();
+  }
   function walkToSeat(a, seat, zone, label, onArrive) {
     return startActivity(a, {
       activity: zone === 'lobby' ? 'rest' : zone,
       label: label, seatYaw: seat.yaw, controller: !!seat.controller,
-      path: exitRoute(a).concat(zoneEntry(zone, seat)), onArrive: onArrive });
+      path: exitRoute(a).concat(zoneEntry(zone, seat)),
+      onArrive: function () {
+        if (zone === 'research') startResearchRoutine(a, seat);
+        if (onArrive) onArrive();
+      } });
   }
   function handlePromotions(promotions) {
     (promotions || []).forEach(function (pr) {
@@ -4242,6 +4368,15 @@ export function startOffice(CFG) {
           sx = -2.5 + Math.sin(t * 6) * 0.22; ex = -0.35; /* wave hello */
         } else if (waiting && arm.sideSign > 0) {
           sx = -2.45 + Math.sin(t * 3.2) * 0.13; ex = -0.28; /* raised hand asking */
+        } else if (an.researchPose === 'scan' && arm.sideSign > 0) {
+          sx = -1.35 + Math.sin(t * 1.4 + an.seed) * 0.3; ex = -0.35; /* scanning shelf */
+        } else if (an.researchPose === 'whiteboard' && arm.sideSign > 0) {
+          sx = -1.25 + Math.sin(t * 2.6 + an.seed) * 0.22; ex = -0.3; /* writing */
+        } else if (an.researchPose === 'read-stand' || an.researchPose === 'carry') {
+          sx = -0.55; ex = -1.05; /* holding book in both hands */
+        } else if (an.researchPose === 'read-desk') {
+          sx = -0.5; ex = arm.sideSign > 0
+            ? -0.75 + Math.max(0, Math.sin(t * 0.9 + an.seed)) * 0.35 : -0.75; /* page turns */
         } else if (walking) {
           sx = Math.sin(an.walkPhase + arm.phase) * 0.5; ex = -0.42;
         } else if (stand > 0.05) {
@@ -4304,6 +4439,8 @@ export function startOffice(CFG) {
       } else if (an.mode === 'seated' && (an.activity === 'meeting' || an.activity === 'canteen')) {
         an.head.rotation.x = 0.04 + Math.sin(t * 1.3 + an.seed) * 0.03; /* eyes on partner */
         an.head.rotation.y = Math.sin(t * 0.6 + an.seed) * 0.12;
+      } else if (an.researchPose === 'read-stand' || an.researchPose === 'read-desk') {
+        an.head.rotation.x = 0.38; an.head.rotation.y = Math.sin(t * 0.8 + an.seed) * 0.08;
       } else if (an.mode === 'seated' && a.state === 'working') {
         an.head.rotation.x = behavior === 'sip' ? -0.08
           : behavior === 'stretch' ? -0.14
@@ -4316,6 +4453,11 @@ export function startOffice(CFG) {
         an.head.rotation.x = 0.02 + Math.sin(t * 1.6) * 0.04; an.head.rotation.y = 0;
       } else {
         an.head.rotation.x = 0.03; an.head.rotation.y = 0;
+      }
+      if (an.book && an.book.visible && an.bookPage &&
+          (an.researchPose === 'read-stand' || an.researchPose === 'read-desk')) {
+        var turn = (t * 0.45 + Math.abs(an.seed)) % 1;
+        an.bookPage.rotation.y = turn < 0.18 ? -Math.PI * (turn / 0.18) : 0;
       }
       var labelY = 1.98 + topBlend * 1.12 + stand * 0.38 + Math.sin(t * 2 + an.seed) * 0.02;
       an.label.position.y = labelY;

@@ -45,6 +45,20 @@ failed = needs you, green = done), and commits fill the activity feed.
 See [docs/SCAN.md](docs/SCAN.md) for exactly what is read and the API budget (~14 requests,
 cached for 10 minutes).
 
+## Research room behaviour
+
+Any agent whose activity is `research` — demo, GitHub repo scan (docs
+room), owner-view break, `.clan3d.json`, or a live provider event
+(Claude Code adapter, JS/Python SDK, webhook/SSE/WebSocket) — runs a
+randomised research visit: bookshelf scan, pull a book, read standing
+with page turns, put it back and try 1-3 books, then take the best
+book to the research desk to read and take notes before returning it;
+sometimes laptop research, sometimes the whiteboard instead. The book
+prop exists only while carrying/reading. All office features (doors,
+windows, receptionist, scheduler, CCTV, director tour, parking) are
+shared config-driven engine features, identical in every mode; the
+receptionist name is `receptionist.name` in `.clan3d.json` (default Mia).
+
 ## Refresh button
 
 The HUD **Refresh** button (with last-updated time beside it) re-fetches

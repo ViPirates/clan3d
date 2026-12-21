@@ -681,3 +681,49 @@ export function windowAlignmentIssues() {
   }
   return issues;
 }
+
+// Research-room behaviour (config-driven, every mode): when an agent's
+// activity is "research" — from demo, GitHub scan docs room, owner-view
+// break scheduler, .clan3d.json, or live provider events — the visit
+// is randomised per visit/agent: mostly bookshelf browsing (scan, pull
+// a book, read standing, put it back, try 1-3 books, take the best to
+// the research desk), sometimes laptop research, sometimes whiteboard.
+// The book prop exists only while carrying/reading and is returned.
+export const RESEARCH_SPOTS = {
+  shelves: [{ x: -15.3, z: 10.75, yaw: 0 }, { x: -20.7, z: 10.75, yaw: 0 }],
+  whiteboard: { x: -14.75, z: 8.4, yaw: Math.PI / 2 },
+  laneZ: 9.7, eastLaneX: -15.6,
+};
+export const RESEARCH_KIND_WEIGHTS = { books: 55, laptop: 25, whiteboard: 20 };
+export function planResearchVisit(rng = Math.random) {
+  const r = rng() * 100;
+  const kind = r < RESEARCH_KIND_WEIGHTS.books ? "books"
+    : r < RESEARCH_KIND_WEIGHTS.books + RESEARCH_KIND_WEIGHTS.laptop
+      ? "laptop" : "whiteboard";
+  const books = kind === "books" ? 1 + Math.floor(rng() * 3) : 0;
+  return {
+    kind, books,
+    shelf: Math.floor(rng() * RESEARCH_SPOTS.shelves.length),
+    scanSec: 2.5 + rng() * 2, readStandSec: 5 + rng() * 4,
+    readDeskSec: 10 + rng() * 6, whiteboardSec: 8 + rng() * 5,
+    steps: kind === "books"
+      ? [...Array(books)].flatMap((_, i) => i < books - 1
+          ? ["scan", "pull", "read-stand", "put-back"]
+          : ["scan", "pull", "read-stand", "carry-best", "read-desk", "return-book"])
+      : kind === "laptop" ? ["laptop"] : ["whiteboard", "return-seat"],
+  };
+}
+export function researchBubble(step, project) {
+  const p = project || "this project";
+  return {
+    scan: `Scanning the shelf for ${p}…`,
+    pull: "This one looks useful.",
+    "read-stand": `Hmm… checking if this helps ${p}.`,
+    "put-back": "Not quite — trying another.",
+    "carry-best": "This is the best one. Taking it to the desk.",
+    "read-desk": `Reading and noting the key points for ${p}.`,
+    "return-book": "Done — returning the book.",
+    laptop: `Researching ${p} on the laptop.`,
+    whiteboard: `Mapping the ideas for ${p} on the whiteboard.`,
+  }[step] || `Researching ${p}.`;
+}

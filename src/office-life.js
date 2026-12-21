@@ -191,3 +191,60 @@ export function markStaleAgents(agents, nowMs, timeoutMs = STALE_DEFAULT_MS) {
   }
   return changed;
 }
+
+// Controller rule: a gaming controller is in an agent's hand ONLY while
+// seated in a rest-room gaming seat that holds a controller. At the
+// desk, walking, canteen, meeting — everywhere else — it is hidden.
+export function controllerVisible({ activity, mode, hasController } = {}) {
+  return activity === "gaming" && mode === "seated" && !!hasController;
+}
+
+// Review conversation lines, from the agent's real task.
+export function reviewLines(agent, reviewerName = "Director") {
+  const task = cleanTask(agent.task) || agent.project || "this chunk";
+  return {
+    ask: `Review please — ${task}`,
+    reply: `Thanks, ${agent.agentName || agent.name || agent.project || "agent"} — looks good, ship it and update me.`,
+    peerAsk: `Can you review this with me? ${task}`,
+    peerReply: "Sure — walk me through it. Looks solid from here.",
+    reviewerName,
+  };
+}
+
+// Balanced office-life activity scheduler. Working agents mostly stay
+// at their desk; when a break is due they rotate canteen coffee,
+// research/learning, lobby chat, peer/director review and (rarely,
+// capped) gaming. Idle/done agents distribute across gaming, canteen,
+// research and lobby — never all in the game room. Weights + per-agent
+// destination cooldowns + zone occupancy caps keep rooms lively.
+export const BREAK_WEIGHTS = { canteen: 30, research: 22, lobby: 18,
+  "review-peer": 12, "review-director": 10, gaming: 8 };
+export const IDLE_WEIGHTS = { gaming: 30, canteen: 25, research: 25, lobby: 20 };
+export const ZONE_CAPS = { gaming: 4, canteen: 6, research: 6, lobby: 3, meeting: 6 };
+
+export function createActivityScheduler(rng = Math.random) {
+  const history = new Map(); // agentId -> last destinations (cooldown)
+  function pick(agent, weights, occupancy = {}) {
+    const recent = history.get(agent.id) || [];
+    const options = Object.entries(weights).filter(([dest]) => {
+      const zone = dest.startsWith("review") ? "meeting" : dest;
+      const cap = dest === "gaming" && (agent.state === "working")
+        ? 2 : (ZONE_CAPS[zone] ?? Infinity);
+      return (occupancy[zone] || 0) < cap;
+    });
+    if (!options.length) return null;
+    // Cooldown: destinations used in the last 2 picks get weight / 6.
+    const weighted = options.map(([dest, w]) => [dest, recent.slice(-2).includes(dest) ? w / 6 : w]);
+    const total = weighted.reduce((s, [, w]) => s + w, 0);
+    let r = rng() * total, chosen = weighted[weighted.length - 1][0];
+    for (const [dest, w] of weighted) { r -= w; if (r <= 0) { chosen = dest; break; } }
+    history.set(agent.id, [...recent, chosen].slice(-4));
+    return chosen;
+  }
+  return {
+    // Short break for a working agent (desk is the default elsewhere).
+    pickBreak: (agent, occupancy) => pick(agent, BREAK_WEIGHTS, occupancy),
+    // Where an idle/done agent spends time — distributed, capped gaming.
+    pickIdle: (agent, occupancy) => pick(agent, IDLE_WEIGHTS, occupancy),
+  };
+}

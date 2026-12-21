@@ -79,6 +79,7 @@ export const OVERFLOW_CHAINS = {
   canteen: ["canteen", "lobby", "research", "gaming"],
   research: ["research", "meeting", "lobby"],
   meeting: ["meeting", "research", "lobby"],
+  lobby: ["lobby", "canteen", "research"],
 };
 
 export function createSeatAllocator(catalogue = SEAT_CATALOGUE, waitingSpots = WAITING_SPOTS) {

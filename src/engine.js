@@ -3,7 +3,7 @@
 // from the CFG object passed to startOffice() (see src/office-config.js).
 // No personal names, projects, private tasks or credit numbers are baked in.
 import { createSeatAllocator } from './seats.js';
-import { speechLines, tourReply, tourStops, cctvFrame } from './office-life.js';
+import { speechLines, tourReply, tourStops, cctvFrame, controllerVisible, reviewLines, createActivityScheduler } from './office-life.js';
 const THREE = window.THREE;
 export function startOffice(CFG) {
   'use strict';
@@ -2953,6 +2953,13 @@ export function startOffice(CFG) {
   }
   function updateSpeech(t) {
     if (directorTour) return; /* tour drives its own bubbles */
+    var nowS = performance.now() / 1000, lifeShown = false;
+    animatedAgents.forEach(function (an) {
+      if (an.lifeBubble && nowS < an.lifeBubble.until) {
+        showSpeech(an, an.lifeBubble.text, 'speech', 1); lifeShown = true;
+      } else if (an.lifeBubble) { an.lifeBubble = null; hideSpeech(an); }
+    });
+    if (lifeShown) return;
     if (viewMode !== 'walk' || camAnim) {
       animatedAgents.forEach(hideSpeech); return;
     }
@@ -3363,6 +3370,7 @@ export function startOffice(CFG) {
     var spotX = PERMISSION_SPOTS.filter(function (x) { return used.indexOf(x) < 0; })[0];
     if (spotX == null) spotX = PERMISSION_SPOTS[permissionWalks.length % PERMISSION_SPOTS.length];
     an.mode = 'standing'; an.atHome = false;
+    if (an.controller) an.controller.visible = false;
     an.permBubble.visible = true;
     an.permBubble.material.opacity = 1;
     var path = permissionPath(a, spotX);
@@ -3493,7 +3501,7 @@ export function startOffice(CFG) {
       sph(ctrl, 0.03, mat(0x374151, 0.5), 0.08, 0.07, 0.02);
       an.controller = ctrl;
     }
-    if (an.controller) an.controller.visible = dest.activity === 'gaming' && !!dest.controller;
+    if (an.controller) an.controller.visible = false; /* shown only once seated in the gaming seat */
     var walk = { an: an, agent: a, dest: dest, phase: 'standing',
       path: dest.path, idx: 0, dwell: 0, onArrive: dest.onArrive || null };
     an.activityWalk = walk;
@@ -3519,6 +3527,8 @@ export function startOffice(CFG) {
         an.stand = Math.max(0, an.stand - dt / 0.7);
         if (an.stand <= 0) {
           an.mode = 'seated';
+          if (an.controller) an.controller.visible = controllerVisible(
+            { activity: w.dest.activity, mode: an.mode, hasController: w.dest.controller });
           if (w.dest.activity === 'desk') an.atHome = true;
           activityWalks.splice(i, 1);
           an.activityWalk = null;
@@ -3530,6 +3540,7 @@ export function startOffice(CFG) {
       previewSeq.timer -= dt;
       if (previewSeq.timer <= 0) nextPreviewLeg();
     }
+    lifeTick(dt);
   }
   /* Route from wherever the agent is now back to the hallway. */
   function exitRoute(a) {
@@ -3626,11 +3637,108 @@ export function startOffice(CFG) {
       seatYaw: a.side < 0 ? 0 : Math.PI,
       path: exitRoute(a).concat(back.slice(1)), onArrive: onArrive });
   }
+
+  /* ===== Balanced office life: breaks, reviews, idle distribution =====
+     Working agents mostly at desk; breaks rotate canteen/research/
+     lobby/review/gaming (capped). Idle/done distribute across gaming,
+     canteen, research, lobby — never all in the game room. */
+  var lifeScheduler = createActivityScheduler();
+  var lifeTimer = 5, lifeReturns = [];
+  function zoneOccupancy() {
+    var occ = {};
+    seatAlloc.occupancy().forEach(function (o) { occ[o.zone] = (occ[o.zone] || 0) + 1; });
+    return occ;
+  }
+  function lifeBubble(an, text, seconds) {
+    if (an) an.lifeBubble = { text: text, until: performance.now() / 1000 + (seconds || 6) };
+  }
+  function goIdleDistributed(a, label) {
+    var dest = lifeScheduler.pickIdle(a, zoneOccupancy()) || 'canteen';
+    var labels = { gaming: 'Rest room gaming', canteen: 'Canteen break',
+      research: 'Research / learning', lobby: 'Lobby chat' };
+    return goActivity(a, dest, label || (a.project + ' \u00b7 ' + (labels[dest] || dest)));
+  }
+  function scheduleReturn(a, seconds) {
+    lifeReturns = lifeReturns.filter(function (r) { return r.agent.id !== a.id; });
+    lifeReturns.push({ agent: a, at: performance.now() / 1000 + seconds });
+  }
+  function startReview(a, kind) {
+    var lines = reviewLines(a, OWNER.name);
+    var an = agentAnimFor(a);
+    if (kind === 'review-director') {
+      releaseSeat(a);
+      var walk = startActivity(a, { activity: 'review', standing: true,
+        label: 'Review with ' + OWNER.name, seatYaw: 0,
+        path: exitRoute(a).concat([{ x: OWNER_OFFICE.cx, z: 0 },
+          { x: OWNER_OFFICE.cx, z: 2.7 }, { x: 16.4, z: 8.0 }]),
+        onArrive: function () {
+          lifeBubble(an, lines.ask, 7);
+          var ownerAn = null;
+          animatedAgents.forEach(function (x) { if (x.agent.id === 'owner') ownerAn = x; });
+          setTimeout(function () { lifeBubble(ownerAn, lines.reply, 6); }, 3200);
+          scheduleReturn(a, 8);
+        } });
+      return walk;
+    }
+    /* peer review in the meeting room, with another working agent */
+    var peer = AGENTS.filter(function (x) {
+      var pan = agentAnimFor(x);
+      return x.id !== a.id && x.state === 'working' && pan && !pan.activityWalk && !permWalkFor(x);
+    })[0];
+    var walk2 = goActivity(a, 'meeting', 'Peer review \u2014 ' + a.project, function () {
+      lifeBubble(an, lines.peerAsk, 7);
+      if (peer) setTimeout(function () {
+        lifeBubble(agentAnimFor(peer), lines.peerReply, 6);
+      }, 3200);
+    });
+    if (peer) {
+      goActivity(peer, 'meeting', 'Reviewing with ' + a.project);
+      scheduleReturn(peer, 30);
+    }
+    scheduleReturn(a, 30);
+    return walk2;
+  }
+  function lifeTick(dt) {
+    var now = performance.now() / 1000;
+    lifeReturns = lifeReturns.filter(function (r) {
+      if (now < r.at) return true;
+      var an = agentAnimFor(r.agent);
+      if (an && !an.activityWalk && !permWalkFor(r.agent) && r.agent.state === 'working')
+        returnToDesk(r.agent, 'Back to desk');
+      return false;
+    });
+    lifeTimer -= dt;
+    if (lifeTimer > 0 || directorTour || previewSeq) return;
+    lifeTimer = 6;
+    var candidates = AGENTS.filter(function (a) {
+      var an = agentAnimFor(a);
+      return an && !an.activityWalk && !permWalkFor(a) && an.mode === 'seated';
+    });
+    if (!candidates.length) return;
+    var a = candidates[Math.floor(Math.random() * candidates.length)];
+    var an = agentAnimFor(a);
+    if (a.state === 'working' && an.atHome) {
+      if (Math.random() > 0.4) return; /* mostly at desk */
+      var dest = lifeScheduler.pickBreak(a, zoneOccupancy());
+      if (!dest) return;
+      if (dest === 'review-peer' || dest === 'review-director') { startReview(a, dest); return; }
+      var labels = { canteen: 'Coffee break', research: 'Research / learning',
+        lobby: 'Lobby chat', gaming: 'Short game break' };
+      goActivity(a, dest, labels[dest] || dest, function () {
+        if (dest === 'canteen') lifeBubble(an, 'Coffee time \u2014 back to ' + a.project + ' soon.', 6);
+        if (dest === 'lobby') lifeBubble(an, 'Quick chat break. How is your project going?', 6);
+        if (dest === 'research') lifeBubble(an, 'Learning something new for ' + a.project + '.', 6);
+      });
+      scheduleReturn(a, 26 + Math.random() * 18);
+    } else if ((a.state === 'done' || a.state === 'quiet') && Math.random() < 0.3) {
+      goIdleDistributed(a); /* rotate rooms, stay distributed */
+    }
+  }
   function startConfigActivities() {
     AGENTS.forEach(function (a) {
       if (a.activity === 'research') goActivity(a, 'research', 'Researching \u2014 ' + a.project);
       else if (a.activity === 'gaming' || a.activity === 'rest')
-        goActivity(a, 'gaming', a.state === 'quiet' ? 'Quiet \u2014 rest room' : 'Rest room gaming');
+        goIdleDistributed(a);
       else if (a.activity === 'meeting') goActivity(a, 'meeting', 'In meeting \u2014 ' + a.project);
       else if (a.activity === 'canteen') goActivity(a, 'canteen', 'Canteen break');
     });
@@ -4553,8 +4661,9 @@ export function startOffice(CFG) {
       } else if (patch.activity === 'desk') {
         returnToDesk(a, patch.label || a.project);
       } else if (!patch.activity && (patch.state === 'quiet' || patch.state === 'done')) {
-        /* stopped/done: rest room, never seated typing at the desk */
-        goActivity(a, 'gaming', patch.label || (a.project + ' \u00b7 ' + patch.state));
+        /* stopped/done: distributed across rest/canteen/research/lobby,
+           never seated typing at the desk, never all in the game room */
+        goIdleDistributed(a, patch.label);
       } else if (patch.activity) {
         goActivity(a, patch.activity, patch.label || a.project);
       }

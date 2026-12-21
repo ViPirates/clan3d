@@ -84,3 +84,57 @@ test("events: reducer stamps lastEventAt for staleness checks", () => {
   assert.equal(state.agents.x.lastEventAt, "2026-12-21T19:48:00Z");
   assert.equal(state.agents.x.lastSeen, "2026-12-21T19:48:00Z");
 });
+
+import { controllerVisible, reviewLines, createActivityScheduler } from "../src/office-life.js";
+import { createSeatAllocator } from "../src/seats.js";
+
+test("controller: only in hand while seated in a gaming seat", () => {
+  assert.equal(controllerVisible({ activity: "gaming", mode: "seated", hasController: true }), true);
+  for (const mode of ["standing", "walking", "sitting", "waiting"])
+    assert.equal(controllerVisible({ activity: "gaming", mode, hasController: true }), false, mode);
+  for (const activity of ["desk", "canteen", "research", "meeting", "rest", "permission"])
+    assert.equal(controllerVisible({ activity, mode: "seated", hasController: true }), false, activity);
+  assert.equal(controllerVisible({ activity: "gaming", mode: "seated", hasController: false }), false);
+});
+
+test("review lines ask with the real task", () => {
+  const r = reviewLines({ agentName: "Bolt", project: "shop-api", task: "Fixing checkout retries" });
+  assert.match(r.ask, /Review please — Fixing checkout retries/);
+  assert.match(r.reply, /Bolt/);
+});
+
+test("scheduler: idle agents distribute, never all in the game room", () => {
+  let seed = 42; const rng = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  const sched = createActivityScheduler(rng);
+  const alloc = createSeatAllocator();
+  const counts = {};
+  // 12 idle/done agents placed one by one through scheduler + allocator
+  for (let i = 0; i < 12; i++) {
+    const occ = {};
+    for (const o of alloc.occupancy()) occ[o.zone] = (occ[o.zone] || 0) + 1;
+    const dest = sched.pickIdle({ id: "idle" + i, state: "done" }, occ);
+    const res = alloc.reserve("idle" + i, dest);
+    const zone = res && res.kind === "seat" ? res.zone : "waiting";
+    counts[zone] = (counts[zone] || 0) + 1;
+  }
+  assert.ok(counts.gaming <= 4, `gaming capped, got ${JSON.stringify(counts)}`);
+  assert.ok((counts.canteen || 0) >= 1 && (counts.research || 0) >= 1, JSON.stringify(counts));
+  assert.ok(Object.keys(counts).length >= 3, JSON.stringify(counts));
+});
+
+test("scheduler: working breaks rotate canteen/research/lobby/review, gaming rare+capped", () => {
+  let seed = 7; const rng = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  const sched = createActivityScheduler(rng);
+  const counts = {};
+  for (let i = 0; i < 600; i++) {
+    const dest = sched.pickBreak({ id: "w" + (i % 6), state: "working" }, { gaming: i % 3 });
+    counts[dest] = (counts[dest] || 0) + 1;
+  }
+  for (const d of ["canteen", "research", "lobby", "review-peer", "review-director"])
+    assert.ok(counts[d] > 20, `${d}: ${JSON.stringify(counts)}`);
+  assert.ok(counts.gaming < counts.canteen / 2, JSON.stringify(counts));
+  // gaming cap for working agents: occupancy 2 -> never gaming
+  const s2 = createActivityScheduler(() => 0.99);
+  for (let i = 0; i < 50; i++)
+    assert.notEqual(s2.pickBreak({ id: "x", state: "working" }, { gaming: 2 }), "gaming");
+});

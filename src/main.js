@@ -682,9 +682,14 @@ async function refreshOffice() {
       // Drop the 10-minute session scan cache, then reload at the same
       // swapped URL: the office rebuilds from a fresh GitHub scan and
       // the scan overlay shows requests used / rate remaining.
-      cacheKeysToClear(Object.keys(sessionStorage))
-        .forEach(k => sessionStorage.removeItem(k));
-      sessionStorage.setItem("clan3d.justRefreshed", String(Date.now()));
+      // Storage can throw (private mode / blocked cookies): a storage
+      // failure must never abort the refresh or freeze the office —
+      // the reload still happens, worst case the cached scan is reused.
+      try {
+        cacheKeysToClear(Object.keys(sessionStorage))
+          .forEach(k => sessionStorage.removeItem(k));
+        sessionStorage.setItem("clan3d.justRefreshed", String(Date.now()));
+      } catch { /* refresh continues without cache clearing */ }
       await new Promise(r => setTimeout(r, 350)); // let the spin show
       location.reload();
       return;

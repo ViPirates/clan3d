@@ -59,6 +59,10 @@ export const SEAT_CATALOGUE = [
   seat("lobby-sofa-1", "lobby", -16.3, 3.27, Math.PI),
   seat("lobby-sofa-2", "lobby", -15.5, 3.27, Math.PI),
   seat("lobby-sofa-3", "lobby", -14.7, 3.27, Math.PI),
+  // owner-cabin beverage counter: ONE reserved brew spot east of the
+  // coffee machine, so assistant/receptionist coffee service can
+  // never double-book the counter or overlap at it
+  seat("coffee-brew", "coffee", 14.35, 7.55, -Math.PI / 2),
 ];
 
 // Standing waiting spots (queue) — used only when every seat zone in the

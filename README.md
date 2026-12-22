@@ -149,9 +149,34 @@ the right room with the right behaviour. A WebSocket endpoint works as well as S
 
 - The full agent-office experience: 360° top view and first-person walk mode (joystick,
   drag-look, WASD, hold a second finger or Shift to sprint, collision, doorways), Rooms jump list, tap-an-agent detail and talk
-- Owner cabin with CCTV camera grid big screen (packed-room feeds: camera inside the room,
-  opaque walls, clipped far plane — never see-through to the road; tap a feed full-screen),
-  credits board (only when real data provides credits) and live updates feed
+- Spacious owner cabin: premium wide-plank wood flooring (warm natural-oak
+  planks running door to desk, dark-walnut border, brass pinstripe), zoned
+  lounge with sofa and sofa side table,
+  coffee table, beverage counter beside the sofa side table with
+  espresso coffee machine and cups (tap the machine, or wait for the
+  capped schedule / after-tour activity trigger: the assistant or
+  receptionist walks to the counter, brews with cup/steam/status
+  light, carries the cup in both hands and hands it to the owner
+  hand-to-hand at the desk or sofa (owner reaches out, accepts and
+  drinks before the cup is set down; clean plain-text event bubbles),
+  then returns to their desk/reception — one at a time, reserved brew
+  spot, event bubble only), massage chair facing the
+  CCTV camera grid big screen (packed-room feeds: camera inside the room, opaque walls,
+  clipped far plane — never see-through to the road; tap a feed full-screen), side table,
+  floor lamp, pendants, a full-wall five-panel gallery of real
+  public-domain masterpieces behind the director chair between the
+  operable windows (Hokusai's Great Wave, Leonardo's Mona Lisa,
+  Friedrich's motivational Wanderer above the Sea of Fog in the
+  centre, Van Gogh's Starry Night, and an original cubist-style
+  Ascent — no actual Picasso, whose works remain copyrighted;
+  covers the wall
+  from just below the ceiling (complete frame/picture light visible)
+  down to the window sill, walnut frames, brass
+  picture lights, slim permissions plaque below; sources/licences in
+  `docs/ARTWORK.md`),
+  bookshelf and a wide clear walkway to the permission
+  desk; credits board (only when real data provides credits) and live updates feed.
+  The cabin's two south windows are operable casements — tap a window to open/close it
 - Research room, enclosed glass meeting room, and animated open/close doors on
   EVERY room (project rooms, owner cabin, rest, canteen, research, meeting),
   a glass double door between lobby and hallway, and a premium glass main
@@ -159,7 +184,11 @@ the right room with the right behaviour. A WebSocket endpoint works as well as S
   meeting room sits in a lengthened east wing (reception restored original), with a
   receptionist who stands, waves and greets arrivals (name via
   `receptionist.name` in `.clan3d.json`). Top-view walls and doors sit just
-  above agent height; walk/CCTV keep full-height walls. Windows are real
+  above agent height; walk/CCTV keep full-height walls. Room main banners
+  stay solid and visible in every view (packed on the top-view cut wall,
+  full-bleed banner sprites with no transparent margin), and window/door
+  headers pack shut to the cut wall — no empty see-through strip above
+  any banner or window. Windows are real
   see-through openings — interior frame, exterior facade frame and glass
   share one catalogue centre/size, no painted window panels,
   canteen with vending machine, rest room with a live
@@ -179,7 +208,10 @@ the right room with the right behaviour. A WebSocket endpoint works as well as S
   bubbles (gaming invite only when someone is around, receptionist greeting only
   when someone newly enters reception; coordinating/welcome/task/activity bubbles
   default hidden, event + proximity only with expiry/cooldown; no constant/rotating bubbles
-  in Top View) from each agent's real task/activity, and a Director review tour (owner walks every
+  in Top View; the owner/director name label, speech, top and permission bubbles in the
+  cabin are smaller, west-offset, translucent and fade out so they never cover the
+  full-wall paintings in Top/Walk view, and CCTV feeds hide labels/bubbles entirely)
+  from each agent's real task/activity, and a Director review tour (owner walks every
   project room, asks for an update, hears the real status; pauses for permission requests)
 - Live staleness: a working agent silent past the timeout (default 5 min, `?staleMin=` /
   `CLAN3D_STALE_MS`) auto-marks Quiet with "last event Xm ago" — stopped agents never keep

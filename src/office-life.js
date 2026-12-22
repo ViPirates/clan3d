@@ -30,7 +30,7 @@ export const BUBBLE_RULES = {
 };
 export const BUBBLE_EVENTS = [
   "proximity", "greeting", "talk", "arrival", "activity-change",
-  "permission", "review", "tour",
+  "permission", "review", "tour", "coffee",
 ];
 const AUDIENCE_EVENTS = new Set(["proximity", "greeting", "arrival", "activity-change"]);
 
@@ -681,6 +681,33 @@ export const FURNITURE_RECTS = [
   // standard corner offset. The pre-existing corner plant swaps to
   // the vacated south-west corner so no two pots overlap.
   rect("assistantDesk", 14.45, 3.1, 2.7, 1.0),
+  // Spacious owner lounge: sofa (west) + coffee table, massage chair
+  // facing the east big screen, side table and floor lamp. The wide
+  // centre lane x[15.95,18.8] stays completely clear for the door ->
+  // permission-desk walk; nothing here touches the assistant desk,
+  // guest chairs, shelf, TV console or door swing/entry.
+  rect("ownerSofa", 13.55, 5.5, 1.1, 2.5),
+  rect("ownerCoffeeTable", 15.0, 5.5, 0.85, 1.5),
+  rect("ownerMassageChair", 19.7, 5.5, 1.5, 0.95),
+  rect("ownerSideTable", 19.7, 4.35, 0.55, 0.55),
+  rect("ownerFloorLamp", 15.15, 4.05, 0.42, 0.42),
+  // Sofa side table at the sofa's south end, with the beverage
+  // counter + coffee machine immediately beside it on the west wall
+  // (sofa -> side table -> coffee machine, small clear gaps, no
+  // overlap). Front (east) face stays clear for standing access; the
+  // centre walkway, cabin door swing/entry, CCTV corner and south
+  // operable-window swing (outward, beyond z=12) are all untouched.
+  rect("ownerSofaSideTable", 13.38, 7.02, 0.6, 0.42),
+  rect("ownerCoffeeCounter", 13.38, 8.02, 0.66, 1.5),
+  rect("ownerGuestChairW", 15.9, 8.3, 0.7, 0.7),
+  rect("ownerGuestChairE", 19.1, 8.3, 0.7, 0.7),
+  // Bookshelf shifted a little toward the south window (centre
+  // z 10.25 -> 10.32) to free lounge-side space; audited footprint
+  // is the real shelf (1.5m wide, 0.34m deep) plus margin, still
+  // clear of the corner plant, desk and window swing.
+  rect("ownerShelf", 21.7, 10.32, 0.48, 1.58),
+  rect("ownerTvConsole", 21.64, 6.1, 0.7, 4.55),
+  rect("ownerNorthPlant", 20.2, 2.7, 0.5, 0.5),
   rect("ownerDesk", 17.5, 9.7, 3.85, 1.4),
   rect("ownerLeftPlant", 21.4, 11.45, 0.6, 0.6),
   rect("ownerSwapPlant", 13.6, 11.45, 0.6, 0.6),
@@ -688,6 +715,399 @@ export const FURNITURE_RECTS = [
   rect("hallPlantW1", -13.2, -1.3, 0.5, 0.5),
   rect("hallPlantW2", -13.2, 1.3, 0.5, 0.5),
 ];
+// Spacious owner/director cabin plan (world metres). The cabin keeps
+// its 9x10m footprint inside the fixed core (no layout/parking/meeting
+// change); spaciousness comes from zoned interior planning: desk zone
+// south, lounge west/centre, massage chair east facing the big screen,
+// assistant desk north-west, and a wide clear centre walkway.
+export const OWNER_CABIN = {
+  bounds: { minX: 13, maxX: 22, minZ: 2, maxZ: 12 },
+  walkway: { minX: 15.95, maxX: 18.8, minZ: 2, maxZ: 8.6 },
+  loungeRug: { minX: 14.35, maxX: 20.65, minZ: 4.15, maxZ: 6.15 },
+  permissionSpot: { x: 17.5, z: 8.0 },
+  cctvCorner: { minX: 13.2, maxX: 13.9, minZ: 2.3, maxZ: 3.0 },
+  bigScreen: { minX: 21.7, maxX: 22, minZ: 3.7, maxZ: 8.5 },
+  sofaSideTable: { minX: 13.08, maxX: 13.68, minZ: 6.81, maxZ: 7.23 },
+  coffeeCounter: { minX: 13.05, maxX: 13.71, minZ: 7.27, maxZ: 8.77 },
+  bookshelf: { minX: 21.46, maxX: 21.94, minZ: 9.53, maxZ: 11.11 },
+  // Operable south casements swing OUTWARD beyond the z=12 wall, so
+  // their swept zones never enter the cabin; audited anyway.
+  windowSwingW: { minX: 13.3, maxX: 15.3, minZ: 12, maxZ: 13.05 },
+  windowSwingE: { minX: 19.7, maxX: 21.7, minZ: 12, maxZ: 13.05 },
+  // Premium wide-plank wood flooring for the spacious cabin: warm
+  // natural-oak planks (0.441m wide, long staggered lengths running
+  // door -> desk so the room reads longer) with a dark-walnut border
+  // + brass pinstripe that ties into the walnut desk, oak coffee
+  // table, navy sofa and cream rugs. One shared capped 512px
+  // texture (4 planks per tile, repeated 5x2), layered strictly
+  // between the base office floor (y 0.02, polygon offset -1) and
+  // the lounge/desk rugs (tops 0.062/0.12), each layer with its own
+  // polygon offset so nothing z-fights/flickers. Floor surface
+  // only — no collider, so the centre walkway and every furniture
+  // footprint stay exactly as audited.
+  flooring: {
+    style: "premium-wide-plank-wood",
+    rect: { minX: 13.09, maxX: 21.91, minZ: 2.09, maxZ: 11.91 },
+    y: 0.026, baseFloorY: 0.02, loungeRugTopY: 0.062,
+    polygonOffset: -2, borderPolygonOffset: -3, pinstripePolygonOffset: -4,
+    planksAcross: 20, plankWidthM: 0.441, plankLengthM: 2.455,
+    texturePlanks: 4, repeatX: 5, repeatZ: 2, texturePx: 512,
+    borderInsetM: 0.3, borderWidthM: 0.22,
+    pinstripeInsetM: 0.58, pinstripeWidthM: 0.03,
+  },
+  // Full-wall rare-masterpiece gallery behind the director chair:
+  // covers the solid south-wall bay between operable windows from
+  // just below the ceiling (frame top y3.18; ceiling y3.32, so the
+  // complete frame and picture light are never cut) down exactly
+  // to the window sill / bottom edge (y1.05; opening centre y1.95, height 1.8). Five
+  // panels: Hokusai Great Wave, Leonardo Mona Lisa (the famous
+  // lady masterpiece), Friedrich's motivational Wanderer centre,
+  // Van Gogh Starry Night, and an original cubist-style Ascent.
+  // No actual Picasso is copied: Picasso died in 1973 and his
+  // works remain copyrighted in life-plus-70 jurisdictions. One
+  // local capped atlas asset (682x384 = 261,888px) is shared by
+  // all panels; source/licence records are in docs/ARTWORK.md.
+  // Wall-mounted only, clear of windows, banner/sign, CCTV, big
+  // screen and assistant desk.
+  wallPaintings: {
+    wall: "south", chair: { x: 17.5, z: 10.95 },
+    centre: { x: 17.5, y: 2.115, z: 11.82 },
+    totalWidthM: 4.34, totalHeightM: 2.13, gapM: 0.04,
+    topY: 3.18, bottomY: 1.05, windowSillY: 1.05,
+    ceilingY: 3.32,
+    pictureLight: { offsetY: 0.035, radiusM: 0.028,
+      topY: 3.243, ceilingClearanceM: 0.077 },
+    frameDepthM: 0.08, canvasZ: 11.775, frameBackZ: 11.86,
+    accentPanelFrontZ: 11.87,
+    asset: "src/director-masterpieces.js",
+    texturePx: [682, 384],
+    artworks: [
+      { panel: "west", title: "The Great Wave off Kanagawa",
+        artist: "Katsushika Hokusai", year: "c. 1830-32",
+        licence: "Public domain / CC0 reproduction" },
+      { panel: "mona-lisa", title: "Mona Lisa",
+        artist: "Leonardo da Vinci", year: "c. 1503-19",
+        licence: "Public domain (PD-Art reproduction)" },
+      { panel: "centre", title: "Wanderer above the Sea of Fog",
+        artist: "Caspar David Friedrich", year: "c. 1817-18",
+        licence: "Public domain (PD-Art reproduction)" },
+      { panel: "east", title: "The Starry Night",
+        artist: "Vincent van Gogh", year: "1889",
+        licence: "Public domain (PD-Art reproduction)" },
+      { panel: "cubist-ascent", title: "Ascent in Facets",
+        artist: "Clan3D original cubist-style artwork", year: "2026",
+        licence: "Original artwork (MIT project asset; not Picasso)" },
+    ],
+    panels: [
+      { name: "west", x: 15.67, y: 2.115, w: 0.68, h: 2.13, u: [107 / 682, 0] },
+      { name: "mona-lisa", x: 16.43, y: 2.115, w: 0.76, h: 2.13, u: [229 / 682, 107 / 682] },
+      { name: "centre", x: 17.5, y: 2.115, w: 1.30, h: 2.13, u: [451 / 682, 229 / 682] },
+      { name: "east", x: 18.55, y: 2.115, w: 0.72, h: 2.13, u: [566 / 682, 451 / 682] },
+      { name: "cubist-ascent", x: 19.31, y: 2.115, w: 0.72, h: 2.13, u: [1, 566 / 682] },
+    ],
+    permissionsPlaque: { x: 17.5, y: 0.62, w: 3.06, h: 0.5 },
+    sign: { minX: 16.05, maxX: 18.95, minZ: 1.8, maxZ: 1.92,
+      minY: 2.43, maxY: 3.29 },
+  },
+};
+export function ownerCabinIssues() {
+  const issues = [];
+  const hit = (a, b) => a.minX < b.maxX - 1e-9 && b.minX < a.maxX - 1e-9 &&
+    a.minZ < b.maxZ - 1e-9 && b.minZ < a.maxZ - 1e-9;
+  const cabin = FURNITURE_RECTS.filter((f) => f.name.startsWith("owner") ||
+    f.name.startsWith("assistant"));
+  for (const f of cabin) {
+    const b = OWNER_CABIN.bounds;
+    if (f.minX < b.minX || f.maxX > b.maxX || f.minZ < b.minZ || f.maxZ > b.maxZ)
+      issues.push(`${f.name} outside owner cabin`);
+    if (hit(f, OWNER_CABIN.walkway) && f.name !== "ownerGuestChairW" &&
+        f.name !== "ownerGuestChairE")
+      issues.push(`${f.name} blocks owner cabin walkway`);
+    // CCTV unit is ceiling-mounted above the assistant desk corner and
+    // the media console sits below the big screen: vertical stacking,
+    // not overlap. Everything else must clear both.
+    if (f.name !== "assistantDesk" && hit(f, OWNER_CABIN.cctvCorner))
+      issues.push(`${f.name} blocks owner cabin CCTV corner`);
+    if (f.name !== "ownerTvConsole" && hit(f, OWNER_CABIN.bigScreen))
+      issues.push(`${f.name} overlaps owner big screen`);
+  }
+  const get = (n) => FURNITURE_RECTS.find((f) => f.name === n);
+  const coffee = get("ownerCoffeeTable"), sofa = get("ownerSofa");
+  const massage = get("ownerMassageChair"), console_ = get("ownerTvConsole");
+  if (!coffee || !sofa || coffee.minX - sofa.maxX < 0.4)
+    issues.push("owner coffee table too close to sofa");
+  if (!massage || !console_ || console_.minX - massage.maxX < 0.7)
+    issues.push("owner massage chair too close to TV console");
+  const counter = get("ownerCoffeeCounter");
+  const sofaSide = get("ownerSofaSideTable");
+  if (!sofaSide) issues.push("owner sofa side table missing from plan");
+  else {
+    // Beside the sofa's south end, with a small clear gap.
+    const gap = sofaSide.minZ - sofa.maxZ;
+    if (gap < 0.03 || gap > 0.2)
+      issues.push("owner sofa side table not beside sofa");
+    if (hit(sofaSide, OWNER_CABIN.walkway) ||
+        hit(sofaSide, OWNER_CABIN.cctvCorner) ||
+        hit(sofaSide, OWNER_CABIN.windowSwingW) ||
+        hit(sofaSide, OWNER_CABIN.windowSwingE))
+      issues.push("owner sofa side table blocks walkway/CCTV/window swing");
+  }
+  if (!counter) issues.push("owner coffee counter missing from plan");
+  else {
+    // Coffee machine immediately beside the sofa side table.
+    if (sofaSide) {
+      const gap = counter.minZ - sofaSide.maxZ;
+      if (gap < 0.02 || gap > 0.2)
+        issues.push("owner coffee counter not beside sofa side table");
+    }
+    if (OWNER_CABIN.walkway.minX - counter.maxX < 2.0)
+      issues.push("owner coffee counter crowds cabin walkway");
+    if (hit(counter, OWNER_CABIN.cctvCorner))
+      issues.push("owner coffee counter blocks CCTV corner");
+    if (hit(counter, OWNER_CABIN.windowSwingW) ||
+        hit(counter, OWNER_CABIN.windowSwingE))
+      issues.push("owner coffee counter in operable window swing");
+    if (Math.hypot((counter.minX + counter.maxX) / 2 -
+        (coffee.minX + coffee.maxX) / 2,
+        (counter.minZ + counter.maxZ) / 2 -
+        (coffee.minZ + coffee.maxZ) / 2) > 3.0)
+      issues.push("owner coffee counter too far from lounge coffee table");
+  }
+  const shelf = get("ownerShelf"), cornerPlant = get("ownerLeftPlant");
+  if (!shelf) issues.push("owner bookshelf missing from plan");
+  else {
+    if (Math.abs(shelf.minZ - OWNER_CABIN.bookshelf.minZ) > 1e-9 ||
+        Math.abs(shelf.maxZ - OWNER_CABIN.bookshelf.maxZ) > 1e-9)
+      issues.push("owner bookshelf not at window-shifted plan position");
+    if (hit(shelf, OWNER_CABIN.windowSwingE))
+      issues.push("owner bookshelf in operable window swing");
+    if (cornerPlant && hit(shelf, cornerPlant))
+      issues.push("owner bookshelf overlaps corner plant");
+    if (hit(shelf, OWNER_CABIN.walkway) ||
+        hit(shelf, OWNER_CABIN.cctvCorner))
+      issues.push("owner bookshelf blocks walkway/CCTV corner");
+  }
+  if (hit(OWNER_CABIN.loungeRug, rect("deskRug", 17.5, 8.7, 6.0, 4.8)))
+    issues.push("owner lounge rug overlaps desk rug");
+  // Wide-plank wood flooring: inside the cabin, genuinely wide/long
+  // planks whose count fills the cabin width, capped shared texture
+  // with whole-number repeats (no cut pattern), layered above the
+  // base floor and below the rugs with distinct polygon offsets
+  // (no flicker), walkway over it unobstructed (no collider).
+  const fl = OWNER_CABIN.flooring, fb = OWNER_CABIN.bounds;
+  if (fl.style !== "premium-wide-plank-wood")
+    issues.push("owner flooring not wide-plank wood");
+  if (fl.rect.minX < fb.minX || fl.rect.maxX > fb.maxX ||
+      fl.rect.minZ < fb.minZ || fl.rect.maxZ > fb.maxZ)
+    issues.push("owner wood flooring outside cabin");
+  if (fl.plankWidthM < 0.35 || fl.plankLengthM < 2.0)
+    issues.push("owner wood planks not wide/long format");
+  if (Math.abs(fl.planksAcross * fl.plankWidthM -
+        (fl.rect.maxX - fl.rect.minX)) > 0.01 ||
+      fl.texturePlanks * fl.repeatX !== fl.planksAcross)
+    issues.push("owner wood plank layout does not fill cabin width");
+  if (fl.texturePx * fl.texturePx > 262144)
+    issues.push("owner wood texture over pixel cap");
+  if (!(fl.y > fl.baseFloorY && fl.y < fl.loungeRugTopY))
+    issues.push("owner wood flooring layer height wrong");
+  if (!(fl.polygonOffset < -1 && fl.borderPolygonOffset < fl.polygonOffset &&
+        fl.pinstripePolygonOffset < fl.borderPolygonOffset))
+    issues.push("owner wood flooring polygon offsets not layered");
+  if (fl.borderInsetM <= 0 ||
+      fl.pinstripeInsetM <= fl.borderInsetM + fl.borderWidthM)
+    issues.push("owner wood border geometry wrong");
+  // Director-chair masterpieces: full-wall gallery in the solid
+  // south-wall bay, top to window sill, aligned panels with real
+  // gaps, one capped shared real-image atlas, separated layers, and
+  // clear of windows/sign/CCTV/big screen/assistant.
+  const wp = OWNER_CABIN.wallPaintings;
+  if (wp.wall !== "south" || Math.abs(wp.centre.x - wp.chair.x) > 1e-9 ||
+      wp.centre.z <= wp.chair.z)
+    issues.push("owner wall paintings not centred behind director chair");
+  const panels = [...wp.panels].sort((a, b) => a.x - b.x);
+  const paintMinX = Math.min(...panels.map((p) => p.x - p.w / 2));
+  const paintMaxX = Math.max(...panels.map((p) => p.x + p.w / 2));
+  const paintMinY = Math.min(...panels.map((p) => p.y - p.h / 2));
+  const paintMaxY = Math.max(...panels.map((p) => p.y + p.h / 2));
+  if (Math.abs((paintMaxX - paintMinX) - wp.totalWidthM) > 1e-9 ||
+      Math.abs((paintMaxY - paintMinY) - wp.totalHeightM) > 1e-9 ||
+      Math.abs((paintMinX + paintMaxX) / 2 - wp.chair.x) > 1e-9)
+    issues.push("owner wall painting composition size/alignment wrong");
+  const ownerWindows = WINDOW_OPENINGS.filter((w) => w.operable);
+  const sillY = Math.min(...ownerWindows.map((w) => w.y - w.h / 2));
+  if (Math.abs(wp.windowSillY - sillY) > 1e-9 ||
+      Math.abs(paintMinY - sillY) > 1e-9 ||
+      Math.abs(paintMaxY - wp.topY) > 1e-9 ||
+      wp.topY < 3.15 || wp.topY > 3.2)
+    issues.push("owner masterpieces not full wall near top to window sill");
+  // The frame used to end exactly at the y3.32 ceiling and the
+  // picture light rose above it, so the top looked cut. Keep the
+  // complete frame/art/light visibly below the ceiling.
+  const lightTop = wp.topY + wp.pictureLight.offsetY +
+    wp.pictureLight.radiusM;
+  if (Math.abs(lightTop - wp.pictureLight.topY) > 1e-9 ||
+      Math.abs((wp.ceilingY - lightTop) -
+        wp.pictureLight.ceilingClearanceM) > 1e-9 ||
+      wp.pictureLight.ceilingClearanceM < 0.06)
+    issues.push("owner painting top/picture light cut by ceiling");
+  if (!wp.asset.endsWith("director-masterpieces.js") ||
+      wp.artworks.length !== 5 ||
+      wp.artworks.some((a) => !/public domain|CC0|original artwork/i.test(a.licence)) ||
+      !wp.artworks.some((a) => a.title === "Mona Lisa") ||
+      wp.artworks.some((a) => /Picasso/i.test(a.artist) &&
+        !/not Picasso/i.test(a.licence)))
+    issues.push("owner masterpiece asset/licence record missing");
+  for (let i = 1; i < panels.length; i++) {
+    const gap = (panels[i].x - panels[i].w / 2) -
+      (panels[i - 1].x + panels[i - 1].w / 2);
+    if (Math.abs(gap - wp.gapM) > 1e-9)
+      issues.push("owner wall painting panel gap wrong");
+  }
+  const centrePanel = panels.find((p) => p.name === "centre");
+  if (!centrePanel || Math.abs(centrePanel.x - wp.chair.x) > 1e-9 ||
+      centrePanel.w <= panels[0].w || centrePanel.h !== panels[0].h)
+    issues.push("owner centre painting not focal panel behind chair");
+  if (wp.texturePx[0] * wp.texturePx[1] > 262144)
+    issues.push("owner wall painting texture over pixel cap");
+  if (!(wp.canvasZ < wp.frameBackZ &&
+        wp.frameBackZ < wp.accentPanelFrontZ &&
+        wp.frameDepthM <= 0.1))
+    issues.push("owner wall painting layers not separated");
+  for (const p of panels) {
+    const rect2 = { minX: p.x - p.w / 2, maxX: p.x + p.w / 2,
+      minY: p.y - p.h / 2, maxY: p.y + p.h / 2 };
+    for (const o of WINDOW_OPENINGS.filter((w) => w.operable)) {
+      const winRect = { minX: o.at - o.w / 2, maxX: o.at + o.w / 2,
+        minY: o.y - o.h / 2, maxY: o.y + o.h / 2 };
+      if (rect2.minX < winRect.maxX && winRect.minX < rect2.maxX &&
+          rect2.minY < winRect.maxY && winRect.minY < rect2.maxY)
+        issues.push(`owner wall painting overlaps ${o.name}`);
+    }
+    if (p.x - p.w / 2 < fb.minX || p.x + p.w / 2 > fb.maxX)
+      issues.push("owner wall painting outside cabin width");
+  }
+  const plaque = wp.permissionsPlaque;
+  if (plaque.y + plaque.h / 2 >= paintMinY - 0.08 ||
+      Math.abs(plaque.x - wp.chair.x) > 1e-9)
+    issues.push("owner permissions plaque overlaps wall paintings");
+  if (wp.centre.z <= OWNER_CABIN.bigScreen.maxZ ||
+      wp.sign.maxZ >= fb.minZ ||
+      hit({ minX: paintMinX, maxX: paintMaxX,
+            minZ: wp.canvasZ, maxZ: wp.frameBackZ },
+          OWNER_CABIN.cctvCorner) ||
+      hit({ minX: paintMinX, maxX: paintMaxX,
+            minZ: wp.canvasZ, maxZ: wp.frameBackZ },
+          get("assistantDesk")))
+    issues.push("owner wall paintings block sign/CCTV/big screen/assistant");
+  const wk = OWNER_CABIN.walkway, ps = OWNER_CABIN.permissionSpot;
+  // walkway starts at the door threshold (z=2, wall inner face 2.09);
+  // its full width and the permission spot run over the wood
+  if (wk.minX < fl.rect.minX || wk.maxX > fl.rect.maxX ||
+      wk.maxZ > fl.rect.maxZ || ps.x < fl.rect.minX || ps.x > fl.rect.maxX ||
+      ps.z < fl.rect.minZ || ps.z > fl.rect.maxZ)
+    issues.push("owner walkway not over wood flooring");
+  return issues;
+}
+// Owner/director bubbles must never cover the full-wall gallery.
+// Diagnosis: the centred name label was ~2.07m wide in Walk View and
+// the centred speech sprite ~2.91m wide (Walk) / ~6.38m wide (Top,
+// after the agent-group scale), all directly in front of the
+// x[15.33,19.67] paintings when a visitor entered the cabin. The
+// permission bubble at the desk was larger still. While the owner
+// is in the desk zone (and for a permission bubble waiting there),
+// every owner-cabin sprite is therefore smaller, offset west so its
+// whole rectangle ends before the gallery starts, slightly
+// translucent, and speech fades in/out over a shorter event window.
+// CCTV feeds hide all labels/bubbles entirely. Rectangles below are
+// WORLD metres on the south-wall projection; the engine converts
+// them through the agent-group scale (Walk 1.12, Top 1.45).
+export const OWNER_BUBBLE_LAYOUT = {
+  paintingRect: { minX: 15.33, maxX: 19.67, minY: 1.05, maxY: 3.18 },
+  clearanceM: 0.08,
+  proximityShowSec: 3.2,
+  talkShowSec: 3.8,
+  fadeSec: 0.55,
+  cctvVisible: false,
+  label: {
+    walk: { centreX: 14.45, y: 2.28, w: 1.55, h: 0.36, opacity: 0.86 },
+    top: { centreX: 14.15, y: 3.02, w: 2.2, h: 0.52, opacity: 0.9 },
+  },
+  speech: {
+    walk: { centreX: 14.15, y: 2.72, w: 2.2, h: 0.66, opacity: 0.94 },
+    top: { centreX: 14.15, y: 3.55, w: 2.2, h: 0.66, opacity: 0.94 },
+  },
+  permission: {
+    walk: { centreX: 14.15, y: 2.72, w: 2.2, h: 0.74, opacity: 0.94 },
+    top: { centreX: 14.15, y: 3.55, w: 2.2, h: 0.74, opacity: 0.94 },
+  },
+  top: {
+    walk: { centreX: 14.15, y: 3.55, w: 2.2, h: 0.42, opacity: 0.9 },
+    top: { centreX: 14.15, y: 3.55, w: 2.2, h: 0.42, opacity: 0.9 },
+  },
+};
+export function ownerBubbleLayout(kind, topBlend = 0) {
+  const spec = OWNER_BUBBLE_LAYOUT[kind] || OWNER_BUBBLE_LAYOUT.speech;
+  const b = Math.max(0, Math.min(1, topBlend || 0));
+  const mix = (key) => spec.walk[key] + (spec.top[key] - spec.walk[key]) * b;
+  return { centreX: mix("centreX"), y: mix("y"), w: mix("w"),
+    h: mix("h"), opacity: mix("opacity") };
+}
+export function ownerBubbleRect(kind, topBlend = 0) {
+  const l = ownerBubbleLayout(kind, topBlend);
+  return { minX: l.centreX - l.w / 2, maxX: l.centreX + l.w / 2,
+    minY: l.y - l.h / 2, maxY: l.y + l.h / 2 };
+}
+export function ownerBubbleIssues() {
+  const issues = [];
+  const paint = OWNER_BUBBLE_LAYOUT.paintingRect;
+  const panels = OWNER_CABIN.wallPaintings.panels;
+  const actual = {
+    minX: Math.min(...panels.map((p) => p.x - p.w / 2)),
+    maxX: Math.max(...panels.map((p) => p.x + p.w / 2)),
+    minY: Math.min(...panels.map((p) => p.y - p.h / 2)),
+    maxY: Math.max(...panels.map((p) => p.y + p.h / 2)),
+  };
+  for (const key of ["minX", "maxX", "minY", "maxY"])
+    if (Math.abs(actual[key] - paint[key]) > 1e-9)
+      issues.push(`owner bubble painting rect ${key} stale`);
+  for (const kind of ["label", "speech", "permission", "top"]) {
+    for (const blend of [0, 0.5, 1]) {
+      const r = ownerBubbleRect(kind, blend);
+      const l = ownerBubbleLayout(kind, blend);
+      if (r.maxX > paint.minX - OWNER_BUBBLE_LAYOUT.clearanceM + 1e-9)
+        issues.push(`owner ${kind} bubble covers wall paintings`);
+      if (r.minX < OWNER_CABIN.bounds.minX)
+        issues.push(`owner ${kind} bubble outside cabin`);
+      if (l.opacity >= 1) issues.push(`owner ${kind} bubble not faded`);
+    }
+  }
+  // Smaller than the centred sprites they replace (world widths
+  // after the old agent-group scale: label 2.07, speech 2.91 Walk /
+  // 6.38 Top, permission 6.27 Walk).
+  if (OWNER_BUBBLE_LAYOUT.label.walk.w >= 2.07 ||
+      OWNER_BUBBLE_LAYOUT.speech.walk.w >= 2.91 ||
+      OWNER_BUBBLE_LAYOUT.speech.top.w >= 6.38 ||
+      OWNER_BUBBLE_LAYOUT.permission.walk.w >= 6.27)
+    issues.push("owner bubbles not smaller than centred originals");
+  if (OWNER_BUBBLE_LAYOUT.proximityShowSec >= BUBBLE_RULES.showSec ||
+      OWNER_BUBBLE_LAYOUT.talkShowSec >= BUBBLE_RULES.showSec ||
+      OWNER_BUBBLE_LAYOUT.fadeSec <= 0 ||
+      OWNER_BUBBLE_LAYOUT.cctvVisible)
+    issues.push("owner bubble duration/fade/CCTV rule wrong");
+  return issues;
+}
+// Smooth event-bubble fade: quick fade-in, then fade out over the
+// last fadeSec so a bubble never pops off (or sits opaque) in front
+// of the paintings. Outside [startedAt, until) it is invisible.
+export function bubbleFadeOpacity(startedAt, until, now,
+    baseOpacity = 1, fadeSec = OWNER_BUBBLE_LAYOUT.fadeSec) {
+  if (startedAt == null || until == null || now < startedAt || now >= until)
+    return 0;
+  const fadeIn = Math.min(1, (now - startedAt) / 0.18);
+  const fadeOut = fadeSec > 0
+    ? Math.min(1, (until - now) / fadeSec) : 1;
+  return baseOpacity * Math.min(fadeIn, fadeOut);
+}
 // Staff parking: SIMPLE LEFT/RIGHT flanking the MEETING ROOM wing
 // one row on EACH long side of the meeting room —
 // LEFT/north row x[23,29.7] z[-11.7,-2.4] and RIGHT/south row
@@ -777,8 +1197,7 @@ export function layoutAuditIssues(seats = []) {
     ownerCctvCorner: { minX: 13.2, maxX: 13.9, minZ: 2.3, maxZ: 3.0 },
     ownerSouthWindow: { minX: 13.3, maxX: 15.3, minZ: 11.8, maxZ: 12.2 },
     ownerSouthWindowE: { minX: 19.7, maxX: 21.7, minZ: 11.8, maxZ: 12.2 },
-    ownerShelf: { minX: 21.35, maxX: 21.95, minZ: 9.4, maxZ: 11.1 },
-    ownerSofa: { minX: 13.0, maxX: 14.1, minZ: 4.25, maxZ: 6.75 },
+    ownerShelfWall: { minX: 21.46, maxX: 21.94, minZ: 9.53, maxZ: 11.11 },
   };
   const swapPlant = FURNITURE_RECTS.find((f) => f.name === "ownerSwapPlant");
   for (const [name, o] of Object.entries(ownerFixed)) {
@@ -787,6 +1206,7 @@ export function layoutAuditIssues(seats = []) {
     if (hit(aDesk, o) && name !== "ownerCctvCorner")
       issues.push(`assistantDesk overlaps ${name}`);
   }
+  issues.push(...ownerCabinIssues());
   // Sofas must not cover the canteen/research door gaps or entry lanes.
   const north = FURNITURE_RECTS.find((f) => f.name === "northSofa");
   const south = FURNITURE_RECTS.find((f) => f.name === "southSofa");
@@ -813,7 +1233,7 @@ export const RECEPTIONIST = { x: -20.55, z: 2.6, deskX: -19.75, deskZ: 2.6 };
 // interior frame, exterior facade frame and glass — same centre/size on
 // both faces by construction. axis 'x': wall runs along x at fixed z;
 // axis 'z': wall runs along z at fixed x. sill/header from centre y/h.
-const win = (wall, at, w, h = 1.7, y = 1.95) => ({ wall, at, w, h, y });
+const win = (wall, at, w, h = 1.7, y = 1.95, opts = {}) => ({ wall, at, w, h, y, ...opts });
 export const WINDOW_OPENINGS = [
   // north wall z=-12: canteen + 4 project rooms (windows flank displays)
   win("north", -21.35, 1.2), win("north", -15.3, 1.8),
@@ -821,7 +1241,10 @@ export const WINDOW_OPENINGS = [
   // south wall z=12: research + 2 project + rest + owner (wider)
   win("south", -18, 1.9),
   ...[-9.5, -0.5, 8.5].flatMap((cx) => [win("south", cx - 3.15, 1.9), win("south", cx + 3.15, 1.9)]),
-  win("south", 17.5 - 3.2, 2.0, 1.8), win("south", 17.5 + 3.2, 2.0, 1.8),
+  // Owner cabin windows are operable casements (tap to open/close):
+  // two outward-swinging sashes per opening, same matched opening.
+  win("south", 17.5 - 3.2, 2.0, 1.8, 1.95, { operable: true, name: "owner-window-w" }),
+  win("south", 17.5 + 3.2, 2.0, 1.8, 1.95, { operable: true, name: "owner-window-e" }),
   // west canteen/research, east hallway end, lobby wing sides + front
   win("west", -6, 2.2), win("west", 6, 2.2),
   win("meetingEast", 0, 2.2),
@@ -860,6 +1283,122 @@ export function windowAlignmentIssues() {
   return issues;
 }
 
+// Top-view packing proof (user feedback: wall painting not appearing,
+// room main banners not visible, empty see-through strip above every
+// banner and window). Root causes were all in the top-view cut:
+//  1. Main wall banners (centre y2.86, top y3.23) and their backings
+//     were collected as "headers above the cut" and hidden in Top
+//     View. They are now topKeep: banner bottom y2.49 sits packed on
+//     the 2.50m cut wall, solid and visible in top/walk/CCTV.
+//  2. Main-floor window glass was scaled TWICE in Top View (window
+//     group scale 2.5/2.88 AND the per-mesh topWindow scale), dropping
+//     the glass top to y2.17 and leaving a 0.33m empty see-through
+//     strip under the 2.50m cut wall. Glass now scales once with its
+//     group like the frame: glass top y2.43, frame header top y2.51,
+//     so the header packs the strip shut. Annex/upper windows keep
+//     the per-mesh scale (no group scale there) and already packed.
+//  3. Door lintels (y2.42-3.40) were hidden instead of cut, leaving
+//     the same empty strip above every door/banner. The collector
+//     now cuts any wall mesh starting below the cut line down to
+//     exactly 2.50m, so lintels pack shut too.
+//  4. Banner sprites drew a rounded rect inset from the canvas edge,
+//     leaving a transparent margin strip around every room/CAM
+//     banner. Sprites are now full-bleed solid with the accent border
+//     inside the edge: no see-through strip anywhere.
+//  5. The director wall paintings are topKeep, proud of the accent
+//     panel and facing into the cabin (normal -z); the owner CCTV
+//     frame aims at that wall, so they show in top/walk/CCTV.
+export const TOP_VIEW_PACKING = {
+  topWallHeightM: TOP_WALL_HEIGHT,
+  banner: { centreY: 2.86, heightM: 0.74, backingHeightM: 0.86,
+    solidFill: true, spriteTransparentMarginPx: 0 },
+  window: { openingTopY: 2.8, frameHeaderCentreY: 2.84,
+    frameHeaderHeightM: 0.09, groupScale: TOP_WALL_HEIGHT / 2.88,
+    glassScaleCount: 1 },
+  lintel: { minY: 2.42, maxY: 3.4 },
+};
+export function topViewPackingIssues() {
+  const issues = [];
+  const p = TOP_VIEW_PACKING, cut = p.topWallHeightM;
+  const bannerBottom = p.banner.centreY - p.banner.heightM / 2;
+  const backingBottom = p.banner.centreY - p.banner.backingHeightM / 2;
+  if (bannerBottom > cut + 0.01 || backingBottom > cut)
+    issues.push("main banner floats above cut wall (empty strip below)");
+  if (!p.banner.solidFill || p.banner.spriteTransparentMarginPx !== 0)
+    issues.push("banner sprite has transparent margin strip");
+  const glassTop = p.window.openingTopY * p.window.groupScale;
+  const frameTop = (p.window.frameHeaderCentreY +
+    p.window.frameHeaderHeightM / 2) * p.window.groupScale;
+  const frameBottom = (p.window.frameHeaderCentreY -
+    p.window.frameHeaderHeightM / 2) * p.window.groupScale;
+  if (p.window.glassScaleCount !== 1)
+    issues.push("window glass scaled more than once in top view");
+  if (frameTop < cut - 0.01 || frameBottom > glassTop + 0.01)
+    issues.push(`window header does not pack strip shut (glass top ${glassTop.toFixed(3)}, frame ${frameBottom.toFixed(3)}-${frameTop.toFixed(3)}, cut ${cut})`);
+  if (!(p.lintel.minY < cut && p.lintel.maxY > cut))
+    issues.push("door lintel does not cross the cut line to pack shut");
+  const wp = OWNER_CABIN.wallPaintings;
+  if (wp.canvasZ >= wp.accentPanelFrontZ - 0.05)
+    issues.push("wall painting canvas not proud of accent panel");
+  const cam = cctvFrame("owner", { cx: OWNER_CABIN.bounds.minX + 4.5, side: 1 });
+  // Project the complete frame and picture-light top into the
+  // 192x120 CCTV feed; every corner must sit inside the frame with
+  // margin, not merely the painting centre.
+  const sub = (a, b) => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
+  const cross = (a, b) => ({ x: a.y * b.z - a.z * b.y,
+    y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x });
+  const dot3 = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z;
+  const norm = (a) => { const l = Math.hypot(a.x, a.y, a.z);
+    return { x: a.x / l, y: a.y / l, z: a.z / l }; };
+  const camZ = norm(sub(cam.pos, cam.look));
+  const camX = norm(cross({ x: 0, y: 1, z: 0 }, camZ));
+  const camY = cross(camZ, camX);
+  const tanHalf = Math.tan((cam.fov / 2) * Math.PI / 180);
+  const feedAspect = 192 / 120;
+  const paintMinX = Math.min(...wp.panels.map((p) => p.x - p.w / 2));
+  const paintMaxX = Math.max(...wp.panels.map((p) => p.x + p.w / 2));
+  for (const corner of [
+    { x: paintMinX, y: wp.pictureLight.topY, z: wp.centre.z },
+    { x: paintMaxX, y: wp.pictureLight.topY, z: wp.centre.z },
+    { x: paintMinX, y: wp.bottomY, z: wp.centre.z },
+    { x: paintMaxX, y: wp.bottomY, z: wp.centre.z },
+  ]) {
+    const v = sub(corner, cam.pos), depth = -dot3(v, camZ);
+    const ndcX = dot3(v, camX) / (depth * tanHalf * feedAspect);
+    const ndcY = dot3(v, camY) / (depth * tanHalf);
+    if (!(depth > cam.near && depth < cam.far &&
+        Math.abs(ndcX) < 0.92 && Math.abs(ndcY) < 0.92))
+      issues.push("wall paintings outside owner CCTV frame");
+  }
+  return issues;
+}
+
+// Operable casement window state: tap toggles open/closed, sash angle
+// eases toward the target (soft open/close, no snap). Pure + testable;
+// the engine only applies `angle` to the two sash pivots.
+export const OWNER_WINDOW_OPEN_ANGLE = 0.85; // ~49 degrees, outward
+export function createWindowToggle(openAngle = OWNER_WINDOW_OPEN_ANGLE) {
+  let open = false, angle = 0;
+  return {
+    get open() { return open; },
+    get angle() { return angle; },
+    get state() {
+      const target = open ? openAngle : 0;
+      if (Math.abs(angle - target) < 0.001) return open ? "open" : "closed";
+      return open ? "opening" : "closing";
+    },
+    toggle() { open = !open; return open; },
+    setOpen(v) { open = !!v; return open; },
+    step(dt, instant = false) {
+      const target = open ? openAngle : 0;
+      if (instant) { angle = target; return angle; }
+      const k = 1 - Math.exp(-Math.max(0, dt) * 3.2); // damped ease
+      angle += (target - angle) * k;
+      if (Math.abs(target - angle) < 0.001) angle = target;
+      return angle;
+    },
+  };
+}
 // Research-room behaviour (config-driven, every mode): when an agent's
 // activity is "research" — from demo, GitHub scan docs room, owner-view
 // break scheduler, .clan3d.json, or live provider events — the visit
@@ -956,4 +1495,251 @@ export function researchBubble(step, project) {
     laptop: `Researching ${p} on the laptop.`,
     whiteboard: `Mapping the ideas for ${p} on the whiteboard.`,
   }[step] || `Researching ${p}.`;
+}
+
+// Bubble text is always clean plain text. Decode literal unicode
+// escapes (for example a double-escaped coffee symbol arriving as
+// backslash-u-2-6-1-5) instead of ever rendering the escape itself,
+// then normalise decorative punctuation/symbols to plain ASCII.
+export function cleanBubbleText(text) {
+  let out = String(text == null ? "" : text);
+  for (let i = 0; i < 3; i++) {
+    const next = out
+      .replace(/\\u\{([0-9a-fA-F]+)\}/g, (_, hex) => {
+        const cp = parseInt(hex, 16);
+        return cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+      })
+      .replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) =>
+        String.fromCharCode(parseInt(hex, 16)));
+    if (next === out) break;
+    out = next;
+  }
+  return out
+    .replace(/[\u2615\u{1F4AD}\u{1F600}-\u{1F64F}\u{1F300}-\u{1FAFF}\u2600-\u27BF]/gu, "")
+    .replace(/[\u2013\u2014]/g, "-")
+    .replace(/\u2026/g, "...")
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/[\u0000-\u001F\u007F]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+// ------------------------------------------------------------------
+// Coffee service for the owner/director. The assistant or the
+// receptionist (generic config names) walks to the cabin beverage
+// counter, brews at the espresso machine (cup + steam + status
+// light), carries the cup in both hands to the owner at the desk or
+// sofa, hands it over hand-to-hand (owner reaches out, accepts and
+// drinks before the cup is set down), then returns to their own desk /
+// reception seat. Triggers: a capped schedule, an activity trigger
+// (owner back at the desk after a tour), or tapping the coffee
+// machine. Hard caps: one service at a time (the brew spot is a
+// reserved seat), a cooldown between services, alternating actors,
+// and never during a director tour / permission queue / preview.
+// Bubbles are event-only ("coffee" event), never ambient.
+// ------------------------------------------------------------------
+export const COFFEE_SERVICE = {
+  actors: ["assistant", "reception"],
+  brewSpot: { x: 14.35, z: 7.55, yaw: -Math.PI / 2 }, // east of counter, facing machine
+  machine: { x: 13.32, z: 7.64 },                     // espresso machine centre
+  cupBrew: { x: 13.66, y: 0.98, z: 7.64 },            // cup under the spouts
+  statusLight: { x: 13.58, y: 1.38, z: 7.47 },
+  serveDesk: { spot: { x: 17.5, z: 8.75, yaw: 0 },
+    ownerSeat: { x: 17.5, z: 10.95 },
+    handover: { x: 17.5, y: 1.08, z: 9.65 },
+    drinkCup: { x: 17.5, y: 1.18, z: 10.62 },
+    cup: { x: 17.05, y: 0.86, z: 9.35 } },             // desk edge -> hand -> owner -> desk
+  serveSofa: { spot: { x: 14.35, z: 6.85, yaw: Math.atan2(-0.8, -1.35) },
+    ownerSeat: { x: 13.55, z: 5.5 },
+    handover: { x: 13.95, y: 1.02, z: 6.18 },
+    drinkCup: { x: 13.72, y: 1.12, z: 5.5 },
+    cup: { x: 15.15, y: 0.62, z: 5.5 } },              // sofa end -> hand -> owner -> table
+  brewSec: 6, handoverSec: 2.4, drinkSec: 3.2, serveSec: 5.6, cupStaySec: 45,
+  firstDelaySec: 75, intervalSec: 240, cooldownSec: 90, tapMinGapSec: 20,
+  maxConcurrent: 1,
+};
+export function coffeeBrewState(progress) {
+  const p = Math.max(0, Math.min(1, progress || 0));
+  if (p <= 0) return { status: "idle", steam: 0, fill: 0, light: "green" };
+  if (p < 0.25) return { status: "heating", steam: p * 1.2, fill: 0, light: "amber" };
+  if (p < 0.8) return { status: "brewing", steam: 0.5 + p * 0.5,
+    fill: (p - 0.25) / 0.55, light: "amber" };
+  if (p < 1) return { status: "steaming", steam: 1, fill: 1, light: "amber" };
+  return { status: "ready", steam: 0.55, fill: 1, light: "green" };
+}
+// Full ordered plan for one service. Paths are world-metre waypoints
+// through real doorways/lanes (hallway -> cabin door -> centre
+// walkway -> counter), audited clear of cabin furniture below.
+export function coffeeServicePlan(opts = {}) {
+  const actorId = opts.actorId === "reception" ? "reception" : "assistant";
+  const actorName = opts.actorName || (actorId === "reception" ? "Reception" : "Assistant");
+  const ownerName = opts.ownerName || "Director";
+  const ownerAt = opts.ownerAt === "sofa" ? "sofa" : "desk";
+  const serve = ownerAt === "sofa" ? COFFEE_SERVICE.serveSofa : COFFEE_SERVICE.serveDesk;
+  const brew = COFFEE_SERVICE.brewSpot;
+  const toCounter = actorId === "assistant"
+    ? [{ x: 14.45, z: 4.45 }, { x: 16.2, z: 4.45 }, { x: 16.2, z: 7.55 },
+       { x: brew.x, z: brew.z }]
+    : [{ x: -18, z: 1.2 }, { x: -14.8, z: 0 }, { x: -13, z: 0 },
+       { x: 17.5, z: 0 }, { x: 17.5, z: 2.8 }, { x: 16.2, z: 4.45 },
+       { x: 16.2, z: 7.55 }, { x: brew.x, z: brew.z }];
+  const toServe = ownerAt === "sofa"
+    ? [{ x: 16.2, z: 7.55 }, { x: 15.2, z: 7.55 }, { x: serve.spot.x, z: serve.spot.z }]
+    : [{ x: 16.2, z: 7.55 }, { x: 17.5, z: 7.7 }, { x: serve.spot.x, z: serve.spot.z }];
+  const home = actorId === "assistant"
+    ? { x: 14.45, z: 3.93, yaw: Math.PI }       // assistant desk seat, facing desk
+    : { x: RECEPTIONIST.x, z: RECEPTIONIST.z, yaw: Math.PI / 2 }; // reception seat
+  const toHome = actorId === "assistant"
+    ? (ownerAt === "sofa"
+      ? [{ x: 15.2, z: 7.55 }, { x: 16.2, z: 7.55 }, { x: 16.2, z: 4.45 },
+         { x: 14.45, z: 4.45 }, { x: home.x, z: home.z }]
+      : [{ x: 17.5, z: 7.55 }, { x: 16.2, z: 7.55 }, { x: 16.2, z: 4.45 },
+         { x: 14.45, z: 4.45 }, { x: home.x, z: home.z }])
+    : [{ x: 17.5, z: 7.55 }, { x: 16.2, z: 7.55 }, { x: 16.2, z: 4.45 },
+       { x: 17.5, z: 2.8 }, { x: 17.5, z: 0 }, { x: -13, z: 0 },
+       { x: -14.8, z: 0 }, { x: -18, z: 1.2 }, { x: home.x, z: home.z }];
+  return {
+    actorId, actorName, ownerName, ownerAt, home,
+    phases: ["walk-to-counter", "brew", "carry-to-owner", "handover",
+      "owner-drink", "return", "sit"],
+    toCounter, brewSpot: { ...brew }, brewSec: COFFEE_SERVICE.brewSec,
+    toServe, serveSpot: { ...serve.spot }, ownerSeat: { ...serve.ownerSeat },
+    handoverCup: { ...serve.handover }, drinkCup: { ...serve.drinkCup },
+    serveCup: { ...serve.cup }, handoverSec: COFFEE_SERVICE.handoverSec,
+    drinkSec: COFFEE_SERVICE.drinkSec,
+    serveSec: COFFEE_SERVICE.serveSec, toHome,
+    bubbles: {
+      start: cleanBubbleText(`Coffee for ${ownerName} - coming right up.`),
+      brew: cleanBubbleText("Brewing a fresh espresso..."),
+      serve: cleanBubbleText(ownerAt === "sofa"
+        ? `Here you go, ${ownerName} - fresh coffee by the sofa.`
+        : `Here you go, ${ownerName} - fresh coffee for you.`),
+      thanks: cleanBubbleText("Thank you - perfect timing."),
+    },
+  };
+}
+// Hand-to-hand handover timeline: server extends the cup, owner
+// reaches out and takes it (holder flips only at the meeting point),
+// owner drinks, then sets the cup down. Pure + unit-tested so the
+// cup can never teleport from the server's hands to the desk/table.
+export function coffeeHandoverState(progress) {
+  const p = Math.max(0, Math.min(1, progress || 0));
+  const ease = (a, b) => {
+    const t = Math.max(0, Math.min(1, (p - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
+  if (p < 0.35) return { phase: "extend", serverReach: ease(0, 0.35),
+    ownerReach: ease(0.08, 0.35), cupHolder: "server", drinkLift: 0,
+    headTilt: 0 };
+  if (p < 0.55) return { phase: "transfer", serverReach: 1 - ease(0.4, 0.55),
+    ownerReach: 1, cupHolder: "owner", drinkLift: 0, headTilt: 0 };
+  if (p < 0.85) { const lift = Math.sin(ease(0.55, 0.85) * Math.PI);
+    return { phase: "drink", serverReach: 0, ownerReach: 1,
+      cupHolder: "owner", drinkLift: lift, headTilt: -0.1 * lift }; }
+  return { phase: "place", serverReach: 0,
+    ownerReach: 1 - ease(0.85, 1), cupHolder: "owner", drinkLift: 0,
+    headTilt: 0 };
+}
+// Scheduler with hard caps. tick() is the timed/activity trigger;
+// tap() is the explicit coffee-machine tap (skips the interval but
+// never the concurrency/conflict caps or the minimum gap).
+export function createCoffeeScheduler(opts = {}) {
+  const firstDelay = opts.firstDelaySec == null
+    ? COFFEE_SERVICE.firstDelaySec : opts.firstDelaySec;
+  const interval = opts.intervalSec == null
+    ? COFFEE_SERVICE.intervalSec : opts.intervalSec;
+  const cooldown = opts.cooldownSec == null
+    ? COFFEE_SERVICE.cooldownSec : opts.cooldownSec;
+  const tapGap = opts.tapMinGapSec == null
+    ? COFFEE_SERVICE.tapMinGapSec : opts.tapMinGapSec;
+  let nextDue = firstDelay, lastStart = -Infinity, lastFinish = -Infinity;
+  let active = null, served = 0, lastActor = null;
+  function blocked(ctx) {
+    return !ctx || ctx.busy || active || !ctx.ownerPresent ||
+      ctx.tourActive || ctx.permissionActive || ctx.previewActive;
+  }
+  function pick(ctx) {
+    const order = lastActor === "assistant"
+      ? ["reception", "assistant"] : ["assistant", "reception"];
+    for (const id of order) {
+      if (id === "assistant" && ctx.assistantAvailable) return id;
+      if (id === "reception" && ctx.receptionAvailable) return id;
+    }
+    return null;
+  }
+  function begin(now, ctx) {
+    const actorId = pick(ctx);
+    if (!actorId) return null;
+    active = { actorId, startedAt: now };
+    lastStart = now; lastActor = actorId;
+    return actorId;
+  }
+  return {
+    tick(now, ctx) {
+      if (blocked(ctx)) return null;
+      if (now < nextDue || now < lastFinish + cooldown) return null;
+      const actorId = begin(now, ctx);
+      if (actorId) nextDue = now + interval;
+      return actorId;
+    },
+    tap(now, ctx) {
+      if (blocked(ctx)) return null;
+      if (now < lastStart + tapGap || now < lastFinish + tapGap) return null;
+      return begin(now, ctx);
+    },
+    finish(now) {
+      if (!active) return false;
+      active = null; lastFinish = now; served++;
+      nextDue = Math.max(nextDue, now + interval);
+      return true;
+    },
+    state() {
+      return { active: active ? { ...active } : null, served, lastActor,
+        nextDue, lastStart, lastFinish, maxConcurrent: COFFEE_SERVICE.maxConcurrent };
+    },
+  };
+}
+// Geometry audit: brew/serve spots stand clear of cabin furniture and
+// every path segment stays out of furniture footprints (sampled).
+export function coffeeServiceIssues() {
+  const issues = [];
+  const rects = FURNITURE_RECTS.filter(r => r.name.startsWith("owner") ||
+    r.name === "assistantDesk");
+  const inside = (p, r, pad) => p.x > r.minX - pad && p.x < r.maxX + pad &&
+    p.z > r.minZ - pad && p.z < r.maxZ + pad;
+  for (const actorId of COFFEE_SERVICE.actors) {
+    for (const ownerAt of ["desk", "sofa"]) {
+      const plan = coffeeServicePlan({ actorId, ownerAt });
+      for (const [label, spot] of [["brew", plan.brewSpot], ["serve", plan.serveSpot]]) {
+        for (const r of rects) {
+          if (inside(spot, r, 0.05))
+            issues.push(`${actorId}/${ownerAt} ${label} spot inside ${r.name}`);
+        }
+      }
+      const reach = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+      if (reach(plan.serveSpot, plan.handoverCup) > 1.05)
+        issues.push(`${actorId}/${ownerAt} handover beyond server reach`);
+      if (reach(plan.ownerSeat, plan.handoverCup) > 1.35)
+        issues.push(`${actorId}/${ownerAt} handover beyond owner reach`);
+      const legs = [plan.toCounter, plan.toServe, plan.toHome];
+      for (const leg of legs) {
+        for (let i = 0; i < leg.length - 1; i++) {
+          const a = leg[i], b = leg[i + 1];
+          const steps = Math.max(2, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 0.1));
+          for (let s = 1; s < steps; s++) {
+            const p = { x: a.x + (b.x - a.x) * s / steps,
+              z: a.z + (b.z - a.z) * s / steps };
+            if (p.x < 13 || p.x > 22 || p.z < 2 || p.z > 12) continue; // cabin only
+            for (const r of rects) {
+              if (inside(p, r, 0.02))
+                issues.push(`${actorId}/${ownerAt} path crosses ${r.name} at ` +
+                  `${p.x.toFixed(2)},${p.z.toFixed(2)}`);
+            }
+          }
+        }
+      }
+    }
+  }
+  return [...new Set(issues)];
 }

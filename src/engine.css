@@ -356,3 +356,222 @@
     #wholeBtn { font-size: 12.5px; padding: 8px 9px; }
     #camerasBtn { font-size: 12.5px; padding: 8px 9px; }
   }
+/* ===== Overlay design system (premium pass) =====
+   One token set for every overlay surface: HUD, cards, panels, map/floor
+   bar, detail, talk, toasts and walk controls. No backdrop-filter and no
+   animated shadows: the 3D canvas keeps the GPU budget (flicker/crash). */
+:root {
+  --ui-bg: rgba(10, 15, 23, 0.88);
+  --ui-bg-strong: rgba(10, 15, 23, 0.96);
+  --ui-surface: rgba(255, 255, 255, 0.06);
+  --ui-surface-hover: rgba(255, 255, 255, 0.11);
+  --ui-border: rgba(255, 255, 255, 0.14);
+  --ui-border-soft: rgba(255, 255, 255, 0.08);
+  --ui-text: #f4f7fb;
+  --ui-muted: #aebbd0;
+  --ui-faint: #8fa0b8;
+  --ui-accent: #f5b93f;
+  --ui-accent-ink: #241a02;
+  --ui-green: #2ee06f;
+  --ui-radius-card: 20px;
+  --ui-radius-btn: 14px;
+  --ui-radius-chip: 999px;
+  --ui-shadow: 0 16px 40px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255,255,255,0.07);
+  --ui-safe-top: max(env(safe-area-inset-top, 0px), 10px);
+  --ui-safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px));
+  --ui-safe-left: max(env(safe-area-inset-left, 0px), 10px);
+  --ui-safe-right: max(env(safe-area-inset-right, 0px), 10px);
+}
+.glass {
+  background: linear-gradient(180deg, rgba(22, 30, 43, 0.92), var(--ui-bg));
+  border: 1px solid var(--ui-border);
+  box-shadow: var(--ui-shadow);
+  color: var(--ui-text);
+}
+button { min-height: 44px; min-width: 44px; -webkit-user-select: none; user-select: none; }
+button:focus-visible, input:focus-visible, a:focus-visible, [tabindex]:focus-visible {
+  outline: 2px solid var(--ui-accent); outline-offset: 2px;
+}
+button:active:not(:disabled) { transform: scale(0.97); }
+button:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+#talkBtn:active, #toast:active { transform: translateX(-50%) scale(0.97); }
+@media (prefers-reduced-motion: reduce) {
+  button:active:not(:disabled), #talkBtn:active { transform: none; }
+  #toast { transition: none; }
+}
+/* HUD + status card */
+#hud { top: var(--ui-safe-top); left: var(--ui-safe-left); right: var(--ui-safe-right); gap: 10px; }
+#statusCard { border-radius: 16px; padding: 10px 14px 11px; max-width: min(430px, calc(100vw - 128px)); }
+#conceptBadge { border-radius: var(--ui-radius-chip); padding: 3px 9px; letter-spacing: 0.07em; }
+#statusLine { font-size: 15.5px; letter-spacing: -0.01em; white-space: normal; overflow-wrap: anywhere; }
+#snapshotLine, #statusCredits { font-size: 11.5px; color: var(--ui-muted); overflow: hidden; text-overflow: ellipsis; }
+#statusCredits { color: #ffd97a; }
+#roomsBtn { border-radius: var(--ui-radius-btn); padding: 10px 16px; font-size: 14.5px; letter-spacing: 0.01em; }
+/* View / map bar */
+#viewBar { top: calc(var(--ui-safe-top) + 76px); left: var(--ui-safe-left); right: var(--ui-safe-right); }
+#viewToggle { border-radius: 16px; padding: 4px; gap: 4px; }
+#viewToggle button { min-height: 44px; padding: 10px 18px; border-radius: 12px; font-size: 14.5px; color: var(--ui-muted); }
+#viewToggle button.active { background: var(--ui-accent); color: var(--ui-accent-ink); box-shadow: 0 4px 14px rgba(245,185,63,0.35); }
+#topBtns { gap: 8px; }
+#topBtns button, #camerasBtn, #wholeBtn {
+  min-height: 48px; padding: 10px 14px; border-radius: var(--ui-radius-btn);
+  font-size: 13.5px; font-weight: 750; color: var(--ui-text);
+}
+.rotateBtn { width: 48px; height: 48px; min-height: 48px; border-radius: var(--ui-radius-btn); }
+#zoomBtns { right: var(--ui-safe-right); gap: 8px; }
+#zoomBtns button { width: 48px; height: 48px; border-radius: var(--ui-radius-btn); font-size: 24px; }
+#hint { top: calc(var(--ui-safe-top) + 186px); left: var(--ui-safe-left); border-radius: var(--ui-radius-chip); padding: 9px 14px; font-size: 12.5px; color: var(--ui-muted); }
+/* Cards / panels shared */
+#roomsPanel, #detail, #talkPanel, #cameraOverlay, #activityPanel {
+  border-radius: var(--ui-radius-card); overscroll-behavior: contain;
+  scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.25) transparent;
+}
+#roomsPanel { top: calc(var(--ui-safe-top) + 140px); right: var(--ui-safe-right); padding: 10px; max-height: calc(100dvh - var(--ui-safe-top) - 220px); }
+#roomsPanel h2 { margin: 6px 10px 8px; color: var(--ui-faint); }
+.roomRow { gap: 8px; }
+.roomGo { min-height: 56px; border-radius: 15px; padding: 11px 13px; margin: 0 0 8px; background: var(--ui-surface); border-color: var(--ui-border-soft); }
+.roomGo:active { background: var(--ui-surface-hover); }
+.roomName { font-size: 15px; letter-spacing: -0.01em; }
+.roomMeta { color: var(--ui-muted); }
+.infoBtn { width: 48px; height: 56px; min-height: 56px; border-radius: 15px; margin: 0 0 8px; background: var(--ui-surface); border-color: var(--ui-border-soft); }
+#detail { top: calc(var(--ui-safe-top) + 140px); right: var(--ui-safe-right); padding: 20px; background: linear-gradient(180deg, rgba(22,30,43,0.97), var(--ui-bg-strong)); max-height: calc(100dvh - var(--ui-safe-top) - 220px); }
+#detailProject { font-size: 22px; letter-spacing: -0.02em; }
+#detailSub { color: var(--ui-muted); font-size: 13.5px; }
+#detailClose, #talkClose, #camClose {
+  width: 44px; height: 44px; min-height: 44px; border-radius: 50%;
+  background: var(--ui-surface); border: 1px solid var(--ui-border); color: var(--ui-text); font-size: 15px;
+}
+.statusPill { padding: 8px 13px; min-height: 34px; }
+#detailTask { font-size: 15px; }
+.fact, #detailGithub { border-radius: 15px; background: var(--ui-surface); border-color: var(--ui-border-soft); padding: 12px 14px; }
+.factLabel { color: var(--ui-faint); }
+#goRoomBtn { min-height: 52px; border-radius: 15px; font-size: 15.5px; letter-spacing: 0.01em; box-shadow: 0 8px 22px rgba(0,0,0,0.35); }
+/* Activity / tour card */
+#activityPanel { left: var(--ui-safe-left); right: var(--ui-safe-right); padding: 9px; bottom: calc(var(--ui-safe-bottom) + 66px); }
+#feedToggle, #previewBtn, #tourBtn, #previewActionsBtn {
+  min-height: 48px; border-radius: var(--ui-radius-btn); font-size: 13.5px; padding: 10px 12px;
+}
+#feedToggle { background: var(--ui-surface); border-color: var(--ui-border-soft); }
+#previewBtn, #tourBtn { background: var(--ui-accent); color: var(--ui-accent-ink); box-shadow: 0 6px 18px rgba(245,185,63,0.28); }
+#previewBtn.approve { background: var(--ui-green); color: #06240f; }
+#tourFollowWrap { min-height: 48px; padding: 0 6px; border-radius: var(--ui-radius-btn); background: var(--ui-surface); border: 1px solid var(--ui-border-soft); justify-content: center; }
+#tourFollowWrap input { width: 22px; height: 22px; accent-color: var(--ui-accent); flex: none; }
+.feedChip { min-height: 52px; border-radius: 13px; padding: 9px 11px; background: var(--ui-surface); border-color: var(--ui-border-soft); }
+#legend { color: var(--ui-muted); padding: 4px 4px 0; }
+#activityNote { color: var(--ui-faint); padding: 0 4px 2px; }
+/* Cameras */
+#cameraOverlay { left: var(--ui-safe-left); right: var(--ui-safe-right); top: calc(var(--ui-safe-top) + 2px); bottom: calc(var(--ui-safe-bottom) + 10px); padding: 16px; gap: 12px; }
+#camTitle { font-size: 19px; letter-spacing: -0.01em; }
+#camSub { color: var(--ui-muted); }
+#camCanvas { border-radius: 16px; border: 1px solid var(--ui-border-soft); }
+.camNav { min-height: 48px; border-radius: var(--ui-radius-btn); padding: 12px 18px; background: var(--ui-surface); border-color: var(--ui-border); }
+#camStatus { color: var(--ui-muted); }
+/* Walk controls */
+#joystick {
+  left: calc(var(--ui-safe-left) + 8px); bottom: calc(var(--ui-safe-bottom) + 78px);
+  background: radial-gradient(circle at 50% 42%, rgba(34,45,62,0.55), rgba(10,15,23,0.5));
+  border: 1.5px solid rgba(255,255,255,0.32); box-shadow: var(--ui-shadow);
+}
+#joystick.sprint { border-color: var(--ui-accent); box-shadow: 0 0 0 3px rgba(245,185,63,0.4), var(--ui-shadow); }
+#joyLabel {
+  left: calc(var(--ui-safe-left) + 8px); bottom: calc(var(--ui-safe-bottom) + 60px);
+  color: var(--ui-muted); letter-spacing: 0.12em;
+}
+#lookBtns { right: calc(var(--ui-safe-right) + 8px); bottom: calc(var(--ui-safe-bottom) + 86px); gap: 12px; }
+.lookBtn { width: 60px; height: 60px; min-height: 60px; background: rgba(10,15,23,0.55); border-color: rgba(255,255,255,0.32); box-shadow: var(--ui-shadow); }
+.lookBtn:active { background: var(--ui-surface-hover); }
+#wherePill { left: var(--ui-safe-left); right: auto; top: calc(var(--ui-safe-top) + 140px); bottom: auto; padding: 10px 15px; border-radius: var(--ui-radius-chip); font-size: 13.5px; }
+#talkBtn {
+  bottom: calc(var(--ui-safe-bottom) + 166px); min-height: 52px; padding: 14px 26px;
+  border-radius: var(--ui-radius-chip); background: var(--ui-accent); color: var(--ui-accent-ink);
+  box-shadow: 0 12px 30px rgba(0,0,0,0.45); max-width: calc(100vw - 32px);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+#talkPanel { left: var(--ui-safe-left); right: var(--ui-safe-right); bottom: calc(var(--ui-safe-bottom) + 10px); padding: 20px; background: linear-gradient(180deg, rgba(22,30,43,0.97), var(--ui-bg-strong)); }
+#talkName { font-size: 18.5px; letter-spacing: -0.01em; }
+#talkChoices { gap: 9px; }
+#talkChoices button { min-height: 52px; border-radius: var(--ui-radius-btn); padding: 12px 10px; background: var(--ui-surface); border-color: var(--ui-border); font-size: 14.5px; }
+#talkChoices button:active { background: rgba(245,185,63,0.22); border-color: rgba(245,185,63,0.55); }
+/* Toast + error */
+#toast {
+  bottom: calc(var(--ui-safe-bottom) + 170px); border-radius: var(--ui-radius-chip);
+  padding: 11px 18px; font-size: 13.5px; line-height: 1.35; white-space: normal;
+  max-width: min(520px, calc(100vw - 32px));
+}
+body[data-view="top"] #toast { top: auto; bottom: calc(var(--ui-safe-bottom) + 132px); }
+#errBox { left: var(--ui-safe-left); right: var(--ui-safe-right); bottom: calc(var(--ui-safe-bottom) + 10px); border-radius: 15px; padding: 14px 16px; }
+@media (max-width: 560px) {
+  #statusCard { max-width: calc(100vw - 124px); padding: 9px 12px 10px; }
+  #viewToggle button { padding: 10px 15px; }
+  #topBtns button, #camerasBtn, #wholeBtn { padding: 10px 11px; font-size: 13px; }
+  #detail { left: var(--ui-safe-left); right: var(--ui-safe-right); top: auto; bottom: calc(var(--ui-safe-bottom) + 10px); max-height: 64dvh; }
+  #talkChoices button { flex: 1 1 30%; white-space: normal; }
+}
+
+/* ===== Mobile space-saving overlay (<=560px, e.g. 390x844) =====
+   Office gets the screen: top stack ~114px, bottom stack ~112px.
+   Primary targets stay >=44px; secondary controls collapse into the
+   Activity card's open state instead of eating a second row. */
+@media (max-width: 560px) {
+  :root {
+    --ui-safe-top: max(env(safe-area-inset-top, 0px), 8px);
+    --ui-safe-left: max(env(safe-area-inset-left, 0px), 8px);
+    --ui-safe-right: max(env(safe-area-inset-right, 0px), 8px);
+    --ui-radius-card: 16px;
+  }
+  /* HUD: 3 tight lines, no wasted padding */
+  #hud { gap: 6px; }
+  #statusCard { padding: 6px 10px 7px; border-radius: 14px; max-width: calc(100vw - 112px); min-width: 0; }
+  #conceptBadge { font-size: 8px; padding: 1px 6px; margin-bottom: 2px; }
+  #statusLine { font-size: 14px; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #dataLine { display: flex; gap: 8px; align-items: baseline; white-space: nowrap; overflow: hidden; }
+  #snapshotLine, #statusCredits { font-size: 10.5px; margin-top: 1px; overflow: hidden; text-overflow: ellipsis; }
+  #roomsBtn { min-height: 44px; padding: 0 12px; font-size: 13.5px; border-radius: 13px; gap: 6px; }
+  /* View bar directly under HUD, one row, exact fit */
+  #viewBar { top: calc(var(--ui-safe-top) + 58px); gap: 6px; flex-wrap: nowrap; }
+  #viewToggle { padding: 3px; gap: 3px; border-radius: 14px; flex: none; }
+  #viewToggle button { min-height: 44px; padding: 0 13px; font-size: 13.5px; border-radius: 11px; }
+  #topBtns { gap: 6px; flex-wrap: nowrap; min-width: 0; }
+  #topBtns button, #camerasBtn, #wholeBtn {
+    min-height: 44px; padding: 0 10px; font-size: 12.5px; border-radius: 13px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  #zoomBtns { gap: 6px; }
+  #zoomBtns button { width: 44px; height: 44px; min-height: 44px; border-radius: 13px; font-size: 22px; }
+  #wherePill { top: calc(var(--ui-safe-top) + 116px); padding: 7px 11px; font-size: 12.5px; }
+  /* Activity: ONE 44px row collapsed; Follow/legend/feed only when open */
+  #activityPanel {
+    padding: 6px; gap: 6px; border-radius: 16px;
+    bottom: calc(var(--ui-safe-bottom) + 56px);
+    max-height: 46dvh; overflow-y: auto;
+  }
+  #feedToggle, #previewBtn, #tourBtn {
+    flex: 1 1 0; min-width: 0; min-height: 44px; padding: 6px 8px;
+    font-size: 12.5px; border-radius: 12px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  #tourFollowWrap { display: none; }
+  #activityPanel.open #tourFollowWrap {
+    display: flex; flex: 1 1 100%; min-height: 44px; order: 8;
+  }
+  .feedChip { min-height: 48px; padding: 8px 10px; }
+  /* Walk controls sit just above the bottom bar, smaller footprint */
+  #joystick { width: 104px; height: 104px; left: var(--ui-safe-left); bottom: calc(var(--ui-safe-bottom) + 56px); }
+  #knob { width: 46px; height: 46px; }
+  #joyLabel { display: none; }
+  #lookBtns { right: var(--ui-safe-right); bottom: calc(var(--ui-safe-bottom) + 64px); gap: 10px; }
+  .lookBtn { width: 52px; height: 52px; min-height: 52px; font-size: 18px; }
+  #talkBtn { bottom: calc(var(--ui-safe-bottom) + 168px); min-height: 48px; padding: 0 22px; font-size: 14.5px; }
+  body[data-view="top"] #toast { bottom: calc(var(--ui-safe-bottom) + 118px); }
+  #toast { bottom: calc(var(--ui-safe-bottom) + 176px); padding: 9px 14px; font-size: 13px; }
+  /* Panels start below the compact top stack, tight padding */
+  #roomsPanel { top: calc(var(--ui-safe-top) + 116px); padding: 8px; max-height: calc(100dvh - var(--ui-safe-top) - 180px); }
+  .roomGo { min-height: 52px; padding: 9px 11px; margin-bottom: 6px; }
+  .infoBtn { width: 44px; height: 52px; min-height: 52px; margin-bottom: 6px; }
+  #detail { padding: 16px; bottom: calc(var(--ui-safe-bottom) + 6px); max-height: 62dvh; }
+  #detailProject { font-size: 20px; }
+  #talkPanel { padding: 16px; bottom: calc(var(--ui-safe-bottom) + 6px); }
+  #talkChoices button { min-height: 48px; padding: 10px 8px; font-size: 13.5px; }
+  #cameraOverlay { padding: 12px; gap: 10px; bottom: calc(var(--ui-safe-bottom) + 6px); }
+  .camNav { min-height: 44px; padding: 0 14px; }
+}

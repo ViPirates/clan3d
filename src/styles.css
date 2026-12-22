@@ -33,7 +33,7 @@
   position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
   width: min(560px, calc(100vw - 32px)); z-index: 60; text-align: center;
   background: rgba(10,14,24,0.9); border: 1px solid rgba(148,163,184,0.35);
-  border-radius: 22px; padding: 26px 24px; backdrop-filter: blur(8px);
+  border-radius: 22px; padding: 26px 24px;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; color: #f2f5f9;
 }
 .clanCard h1 { font-size: clamp(25px, 6vw, 37px); line-height: 1.12; margin: 0 0 10px; }
@@ -101,3 +101,143 @@
   border: 1px solid #b45309; border-radius: 999px; padding: 3px 10px; font-size: 12.5px; font-weight: 700; }
 
 #clanFloorBtn.active { background: rgba(245,185,63,0.92); color: #111827; }
+
+/* ===== Overlay design system: Clan3D chrome (same tokens as engine.css) ===== */
+/* Bottom action bar: one scrollable row, never wraps up over the office. */
+#clanBar {
+  right: var(--ui-safe-right, 10px); left: var(--ui-safe-left, 10px);
+  bottom: calc(var(--ui-safe-bottom, 0px) + 10px);
+  flex-wrap: nowrap; justify-content: flex-end; gap: 8px;
+  max-width: none; overflow-x: auto; overflow-y: hidden;
+  scrollbar-width: none; -webkit-overflow-scrolling: touch; padding: 2px;
+}
+#clanBar::-webkit-scrollbar { display: none; }
+#clanBar button, #clanUpdated {
+  flex: none; min-height: 44px; border-radius: var(--ui-radius-chip, 999px);
+  padding: 10px 16px; font-size: 13.5px; font-weight: 750; letter-spacing: 0.01em;
+  display: inline-flex; align-items: center; gap: 6px;
+}
+#clanUpdated { color: var(--ui-muted, #aebbd0); font-size: 12.5px; padding: 10px 13px; }
+#clanRefreshBtn { background: var(--ui-accent, #f5b93f); color: var(--ui-accent-ink, #241a02); border-color: transparent; box-shadow: 0 6px 18px rgba(245,185,63,0.28); }
+#clanRefreshBtn:disabled { opacity: 0.65; }
+#clanFloorBtn.active { background: var(--ui-accent, #f5b93f); color: var(--ui-accent-ink, #241a02); border-color: transparent; }
+#clanBar button[aria-pressed="true"] { background: var(--ui-accent, #f5b93f); color: var(--ui-accent-ink, #241a02); }
+#clanStaleBanner {
+  right: var(--ui-safe-right, 10px); bottom: calc(var(--ui-safe-bottom, 0px) + 64px);
+  border-radius: var(--ui-radius-chip, 999px); padding: 6px 6px 6px 15px;
+  font-size: 12.5px; max-width: calc(100vw - 20px);
+}
+#clanStaleDismiss { min-width: 44px; min-height: 44px; border-radius: 50%; padding: 0; font-size: 14px; }
+/* Cards / scan */
+.clanCard {
+  width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); overflow-y: auto;
+  background: linear-gradient(180deg, rgba(22,30,43,0.97), rgba(10,15,23,0.96));
+  border: 1px solid var(--ui-border, rgba(255,255,255,0.14));
+  border-radius: var(--ui-radius-card, 20px); padding: 26px 24px;
+  box-shadow: var(--ui-shadow, 0 16px 40px rgba(0,0,0,0.42));
+  backdrop-filter: none; overscroll-behavior: contain;
+}
+.clanCard h1 { letter-spacing: -0.02em; }
+.clanCard p { color: var(--ui-muted, #aebbd0); }
+#scanSteps { line-height: 1.65; color: var(--ui-muted, #aebbd0); }
+/* Search / help / files / settings panel */
+#clanPanel {
+  right: var(--ui-safe-right, 10px); top: calc(var(--ui-safe-top, 10px) + 140px);
+  width: min(400px, calc(100vw - 20px)); max-height: calc(100dvh - var(--ui-safe-top, 10px) - 210px);
+  border-radius: var(--ui-radius-card, 20px); padding: 18px;
+  font-size: 14.5px; overscroll-behavior: contain;
+  scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.25) transparent;
+}
+.clanPanelHead { margin-bottom: 12px; gap: 12px; }
+.clanPanelHead strong { font-size: 17px; letter-spacing: -0.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#clanPanelClose {
+  flex: none; width: 44px; height: 44px; min-height: 44px; border-radius: 50%;
+  background: var(--ui-surface, rgba(255,255,255,0.06));
+  border: 1px solid var(--ui-border, rgba(255,255,255,0.14)); color: var(--ui-text, #f4f7fb); font-size: 15px;
+}
+#clanPanelBody h3 { color: #ffd97a; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; margin: 18px 0 8px; }
+#clanPanelBody p { color: var(--ui-muted, #aebbd0); }
+#clanPanelBody input[type="text"], #clanPanelBody input[type="password"],
+#clanPanelBody input[type="search"], #repoInput {
+  min-height: 52px; padding: 13px 15px; margin: 8px 0 12px; border-radius: 14px;
+  border: 1px solid var(--ui-border, rgba(255,255,255,0.14));
+  background: rgba(6, 10, 16, 0.72); color: var(--ui-text, #f4f7fb);
+  font-size: 16px; /* 16px stops iOS Safari focus zoom */
+}
+#clanPanelBody input::placeholder { color: var(--ui-faint, #8fa0b8); }
+#clanPanelBody button.primary, .clanCard button.primary {
+  min-height: 52px; border-radius: 14px; padding: 13px 18px; font-size: 15px; font-weight: 800;
+  background: var(--ui-accent, #f5b93f); color: var(--ui-accent-ink, #241a02);
+  box-shadow: 0 6px 18px rgba(245,185,63,0.25); margin-top: 8px;
+}
+#clanPanelBody button.ghostBtn, .clanCard button.ghost {
+  min-height: 52px; border-radius: 14px; padding: 12px 16px; font-size: 14.5px; font-weight: 750;
+  background: var(--ui-surface, rgba(255,255,255,0.06)); color: #ffd97a;
+  border: 1px solid rgba(245,185,63,0.45); margin-top: 10px;
+}
+#clanPanelBody button.mini, .clanCard button.mini {
+  min-height: 44px; border-radius: var(--ui-radius-chip, 999px); padding: 10px 15px;
+  background: var(--ui-surface, rgba(255,255,255,0.06)); color: #ffd97a;
+  border: 1px solid rgba(245,185,63,0.45); font-size: 13px;
+}
+#bookmarklet {
+  display: inline-flex; align-items: center; min-height: 44px; padding: 10px 15px;
+  background: var(--ui-accent, #f5b93f); color: var(--ui-accent-ink, #241a02);
+  border-radius: var(--ui-radius-chip, 999px);
+}
+.swapBox { border-radius: 16px; padding: 14px 16px; border-color: rgba(245,185,63,0.32); background: rgba(245,185,63,0.05); }
+.swapBox code, #clanPanelBody .hint code { color: #ffd97a; }
+.swapExample code { border-radius: 9px; padding: 5px 9px; }
+#clanPanelBody .kv {
+  gap: 14px; padding: 9px 2px; border-bottom: 1px solid var(--ui-border-soft, rgba(255,255,255,0.08));
+  align-items: baseline;
+}
+#clanPanelBody .kv span:first-child { color: var(--ui-muted, #aebbd0); min-width: 0; overflow-wrap: anywhere; }
+#clanPanelBody .kv strong { text-align: right; overflow-wrap: anywhere; }
+.fileRow {
+  min-height: 48px; padding: 10px 8px; border-radius: 11px; align-items: center;
+  border-bottom: 1px solid var(--ui-border-soft, rgba(255,255,255,0.08));
+}
+.fileRow:active { background: var(--ui-surface-hover, rgba(255,255,255,0.11)); }
+.fileRow.focused, .kv.focused { background: rgba(245,185,63,0.13); border-radius: 11px; }
+#clanPanelBody a { color: #7cc7ff; text-underline-offset: 3px; }
+@media (max-width: 560px) {
+  #clanPanel { left: var(--ui-safe-left, 10px); right: var(--ui-safe-right, 10px); width: auto; }
+  .clanCard { padding: 22px 18px; }
+  #clanBar { justify-content: flex-start; }
+}
+
+/* ===== Mobile space-saving chrome (<=560px) ===== */
+@media (max-width: 560px) {
+  /* Bottom bar: one 44px scroll row, 6px above safe area */
+  #clanBar {
+    left: var(--ui-safe-left, 8px); right: var(--ui-safe-right, 8px);
+    bottom: calc(var(--ui-safe-bottom, 0px) + 6px);
+    gap: 6px; padding: 0; justify-content: flex-start;
+  }
+  #clanBar button {
+    min-height: 44px; padding: 0 13px; font-size: 13px; gap: 5px;
+  }
+  /* Updated chip duplicates Refresh feedback/stale banner: reclaim width */
+  #clanUpdated { display: none; }
+  #clanStaleBanner {
+    right: var(--ui-safe-right, 8px); left: var(--ui-safe-left, 8px);
+    bottom: calc(var(--ui-safe-bottom, 0px) + 56px);
+    padding: 2px 2px 2px 13px; font-size: 12px; max-width: none;
+  }
+  #clanStaleText { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* Panels/cards: below compact top stack, tight but aligned padding */
+  #clanPanel {
+    top: calc(var(--ui-safe-top, 8px) + 116px);
+    left: var(--ui-safe-left, 8px); right: var(--ui-safe-right, 8px);
+    width: auto; padding: 14px;
+    max-height: calc(100dvh - var(--ui-safe-top, 8px) - 180px);
+  }
+  .clanCard { padding: 18px 16px; width: calc(100vw - 16px); }
+  .clanCard h1 { font-size: 24px; }
+  .clanCard p { font-size: 14px; }
+  #scanSteps { font-size: 14px; line-height: 1.55; }
+  .swapBox { padding: 12px; margin: 10px 0; }
+  #clanPanelBody button.primary, #clanPanelBody button.ghostBtn { min-height: 48px; }
+  .fileRow { min-height: 44px; padding: 8px 6px; }
+}

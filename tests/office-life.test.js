@@ -6,7 +6,12 @@ import { speechLines, createBubbleGate, bubbleAudience, edgeEntered, BUBBLE_RULE
   MEETING_ROOM_PLAN, meetingWalkways, createDoorState,
   AGENT_HEIGHT_TOP, TOP_WALL_HEIGHT, TOP_DOOR_HEIGHT, OFFICE_PLAN,
   receptionArea, DOOR_CATALOGUE, officePlanIssues, LAYOUT, DOOR_GEOMETRY,
-  doorSwingRect, FURNITURE_RECTS, PARKING_BAYS, layoutAuditIssues } from "../src/office-life.js";
+  doorSwingRect, FURNITURE_RECTS, PARKING_BAYS, layoutAuditIssues,
+  COFFEE_SERVICE, coffeeServicePlan, createCoffeeScheduler, coffeeBrewState,
+  coffeeServiceIssues, BUBBLE_EVENTS, cleanBubbleText, coffeeHandoverState,
+  TOP_VIEW_PACKING, topViewPackingIssues, OWNER_BUBBLE_LAYOUT,
+  ownerBubbleLayout, ownerBubbleRect, ownerBubbleIssues,
+  bubbleFadeOpacity } from "../src/office-life.js";
 import { SEAT_CATALOGUE, WAITING_SPOTS } from "../src/seats.js";
 import { applyEvent } from "../src/events.js";
 
@@ -754,6 +759,52 @@ test("bubbles: idle load zero — spawn proximity, coordinating, welcome, sprite
   assert.doesNotMatch(engine, /an\.permBubble\.visible = true;\n    an\.permBubble\.material\.opacity = 1;\n    var path/);
 });
 
+test("bubbles: owner label/speech offset smaller faded, paintings clear top/walk/CCTV", async () => {
+  assert.deepEqual(ownerBubbleIssues(), []);
+  const paint = OWNER_BUBBLE_LAYOUT.paintingRect;
+  assert.deepEqual(paint, { minX: 15.33, maxX: 19.67, minY: 1.05, maxY: 3.18 });
+  for (const kind of ["label", "speech", "permission", "top"]) {
+    for (const blend of [0, 0.5, 1]) {
+      const rect = ownerBubbleRect(kind, blend);
+      const layout = ownerBubbleLayout(kind, blend);
+      assert.ok(rect.maxX <= paint.minX - OWNER_BUBBLE_LAYOUT.clearanceM + 1e-9,
+        `${kind}@${blend} right edge ${rect.maxX} covers paintings`);
+      assert.ok(rect.minX >= 13, `${kind}@${blend} inside cabin`);
+      assert.ok(layout.opacity < 1, `${kind}@${blend} translucent`);
+    }
+  }
+  // smaller than the centred sprites that blocked the gallery
+  assert.ok(OWNER_BUBBLE_LAYOUT.label.walk.w < 2.07);
+  assert.ok(OWNER_BUBBLE_LAYOUT.speech.walk.w < 2.91);
+  assert.ok(OWNER_BUBBLE_LAYOUT.speech.top.w < 6.38);
+  assert.ok(OWNER_BUBBLE_LAYOUT.permission.walk.w < 6.27);
+  // event-only, shorter owner windows, smooth fade, CCTV hidden
+  assert.ok(OWNER_BUBBLE_LAYOUT.proximityShowSec < BUBBLE_RULES.showSec);
+  assert.ok(OWNER_BUBBLE_LAYOUT.talkShowSec < BUBBLE_RULES.showSec);
+  assert.equal(OWNER_BUBBLE_LAYOUT.cctvVisible, false);
+  assert.equal(bubbleFadeOpacity(10, 13.2, 9.9, 0.94), 0);
+  assert.ok(bubbleFadeOpacity(10, 13.2, 10.09, 0.94) < 0.94);
+  assert.equal(bubbleFadeOpacity(10, 13.2, 11, 0.94), 0.94);
+  assert.ok(bubbleFadeOpacity(10, 13.2, 13.0, 0.94) < 0.94);
+  assert.equal(bubbleFadeOpacity(10, 13.2, 13.2, 0.94), 0);
+  // owner greeting uses the short name, not name + title
+  const ownerLine = speechLines({ id: "owner", agentName: "Alex",
+    project: "Alex · Managing Director" }, "desk")[0].text;
+  assert.match(ownerLine, /I'm Alex\./);
+  assert.doesNotMatch(ownerLine, /Managing Director/);
+  const { readFileSync } = await import("node:fs");
+  const engine = readFileSync(new URL("../src/engine.js", import.meta.url), "utf8");
+  for (const marker of ["OWNER_BUBBLE_LAYOUT.proximityShowSec",
+      "OWNER_BUBBLE_LAYOUT.talkShowSec", "layoutOwnerBubbles(an)",
+      "layoutPermissionBubble(an)", "bubbleFadeOpacity(an.lifeBubble.startedAt",
+      "bubbleFadeOpacity(\n            an.permBubbleStartedAt",
+      "ownerBubbleIssues()", "agentName:OWNER.name"])
+    assert.ok(engine.includes(marker), `owner bubble wiring missing ${marker}`);
+  // CCTV feed hides every label/bubble sprite, owner included
+  assert.match(engine,
+    /\[an\.label, an\.bubble, an\.permBubble, an\.greetBubble, an\.speechBubble\]/);
+});
+
 test("scaling full: overflow agents seated in annex/floor rooms, all modes", async () => {
   const { planOffice, routeToMainHall, routeFromMainHall, routeBetweenRooms,
     stairRoute, scalingAuditIssues } = await import("../src/scaling.js");
@@ -1054,7 +1105,10 @@ test("annex proper doors, floor-aware talk, second-floor windows", async () => {
   // undefined-y topWindow crash, glass depthWrite off via scaleGlassM
   assert.match(engine, /\[-18, -9\.5, -0\.5, 8\.5, 17\.5\]\.forEach/);
   assert.doesNotMatch(engine, /topWindow = Math\.round\(y \//);
-  assert.match(engine, /glass\.userData\.topWindow = 1/);
+  // main-floor glass scales once with its window group (topKeep);
+  // topWindow double-scaled it and left an empty strip above windows
+  assert.match(engine, /glass\.userData\.topKeep = true; glass\.renderOrder = 4/);
+  assert.doesNotMatch(engine, /glass\.userData\.topWindow = 1/);
   assert.match(engine, /0\.34, mat\(TRIM/); // frame spans wall thickness
   // no both-floors state anywhere in the switch path
   const scaling = readFileSync(new URL("../src/scaling.js", import.meta.url), "utf8");
@@ -1298,4 +1352,403 @@ test("staircase cam height: walk eye follows steps, CCTV frames flight", async (
   assert.doesNotMatch(engine, /\(player\.y \|\| 0\) \+ 1\.62/);
   assert.match(engine, /staircaseCctvFrame\(cf\)/);
   assert.match(engine, /'CAM \\u00b7 Staircase Floor ' \+ floor/);
+});
+
+test("owner cabin: spacious lounge, massage chair, operable windows, zero overlap", async () => {
+  const { OWNER_CABIN, ownerCabinIssues, createWindowToggle,
+    OWNER_WINDOW_OPEN_ANGLE, WINDOW_OPENINGS, windowAlignmentIssues } =
+    await import("../src/office-life.js");
+  const { readFileSync } = await import("node:fs");
+  // cabin keeps its fixed-core footprint; interior is zoned spacious
+  assert.deepEqual(OWNER_CABIN.bounds, { minX: 13, maxX: 22, minZ: 2, maxZ: 12 });
+  assert.ok(OWNER_CABIN.walkway.maxX - OWNER_CABIN.walkway.minX >= 2.8,
+    "wide clear centre walkway door -> permission desk");
+  assert.deepEqual(ownerCabinIssues(), []);
+  assert.deepEqual(layoutAuditIssues([...SEAT_CATALOGUE, ...WAITING_SPOTS]), []);
+  for (const name of ["ownerSofa", "ownerCoffeeTable", "ownerMassageChair",
+      "ownerSideTable", "ownerFloorLamp", "ownerSofaSideTable",
+      "ownerCoffeeCounter", "ownerGuestChairW",
+      "ownerGuestChairE", "ownerShelf", "ownerTvConsole", "assistantDesk"]) {
+    const f = FURNITURE_RECTS.find((r) => r.name === name);
+    assert.ok(f, `${name} in audited plan`);
+    assert.ok(f.minX >= 13 && f.maxX <= 22 && f.minZ >= 2 && f.maxZ <= 12,
+      `${name} inside cabin`);
+  }
+  // coffee table in front of sofa, massage chair facing big screen
+  const get = (n) => FURNITURE_RECTS.find((r) => r.name === n);
+  assert.ok(get("ownerCoffeeTable").minX - get("ownerSofa").maxX >= 0.4);
+  assert.ok(get("ownerTvConsole").minX - get("ownerMassageChair").maxX >= 0.7);
+  // sofa side table beside the sofa's south end, coffee machine
+  // counter immediately beside that side table on the west wall;
+  // clear of walkway, CCTV corner and outward window swing
+  const sofaSide = get("ownerSofaSideTable");
+  assert.ok(Math.abs(sofaSide.minZ - OWNER_CABIN.sofaSideTable.minZ) < 1e-9);
+  assert.ok(sofaSide.minZ - get("ownerSofa").maxZ >= 0.03 &&
+    sofaSide.minZ - get("ownerSofa").maxZ <= 0.2, "side table beside sofa");
+  const counter = get("ownerCoffeeCounter");
+  assert.ok(Math.abs(counter.minZ - OWNER_CABIN.coffeeCounter.minZ) < 1e-9 &&
+    Math.abs(counter.maxZ - OWNER_CABIN.coffeeCounter.maxZ) < 1e-9);
+  assert.ok(counter.minZ - sofaSide.maxZ >= 0.02 &&
+    counter.minZ - sofaSide.maxZ <= 0.2, "coffee beside sofa side table");
+  assert.ok(OWNER_CABIN.walkway.minX - counter.maxX >= 2.0, "walkway clear");
+  assert.ok(counter.maxZ < OWNER_CABIN.windowSwingW.minZ, "window swing clear");
+  assert.ok(counter.minZ > OWNER_CABIN.cctvCorner.maxZ, "CCTV corner clear");
+  // bookshelf shifted a little toward the south window, still clear
+  // of the corner plant and the outward window swing
+  const shelf = get("ownerShelf");
+  assert.ok(Math.abs(shelf.minZ - OWNER_CABIN.bookshelf.minZ) < 1e-9 &&
+    Math.abs(shelf.maxZ - OWNER_CABIN.bookshelf.maxZ) < 1e-9);
+  assert.ok(shelf.maxZ > 11.1, "bookshelf moved toward window");
+  assert.ok(shelf.maxZ <= get("ownerLeftPlant").minZ, "clear of corner plant");
+  assert.ok(shelf.maxZ < OWNER_CABIN.windowSwingE.minZ, "window swing clear");
+  // exactly the two owner south windows are operable casements, still
+  // matched real openings (alignment audit unchanged)
+  const ops = WINDOW_OPENINGS.filter((w) => w.operable);
+  assert.deepEqual(ops.map((w) => w.name), ["owner-window-w", "owner-window-e"]);
+  assert.ok(ops.every((w) => w.wall === "south" && w.w === 2.0));
+  assert.deepEqual(windowAlignmentIssues(), []);
+  // toggle state machine: eased open/close, no snap, instant option
+  const t = createWindowToggle();
+  assert.equal(t.state, "closed"); assert.equal(t.angle, 0);
+  assert.equal(t.toggle(), true); assert.equal(t.state, "opening");
+  let prev = 0;
+  for (let i = 0; i < 300; i++) { const a = t.step(0.05);
+    assert.ok(a >= prev && a <= OWNER_WINDOW_OPEN_ANGLE); prev = a; }
+  assert.equal(t.state, "open"); assert.equal(t.angle, OWNER_WINDOW_OPEN_ANGLE);
+  assert.equal(t.toggle(), false);
+  for (let i = 0; i < 300; i++) t.step(0.05);
+  assert.equal(t.state, "closed"); assert.equal(t.angle, 0);
+  t.toggle(); assert.equal(t.step(0.016, true), OWNER_WINDOW_OPEN_ANGLE);
+  // engine wiring: casement sashes, tap pick, per-frame update, lounge
+  const engine = readFileSync(new URL("../src/engine.js", import.meta.url), "utf8");
+  assert.match(engine, /o\.operable/);
+  assert.match(engine, /pivot\.userData\.dynamic = true/);
+  assert.match(engine, /windowHitTargets\.push\(sGlass\)/);
+  assert.match(engine, /toggleOwnerWindow\(hits\[0\]\.object\.userData\.windowName\)/);
+  assert.match(engine, /updateWindows\(animDt\)/);
+  assert.match(engine, /sash\.pivot\.rotation\.y = sash\.sgn \* angle/);
+  assert.match(engine, /massageChair\(\)/);
+  assert.match(engine, /coffeeTable\(\)/);
+  assert.match(engine, /coffeeMachineCounter\(\)/);
+  assert.match(engine, /sofaSideTable\(\)/);
+  assert.match(engine, /localCollider\(cx, 1, 4\.12, -0\.02, 0\.6, 0\.42\)/);
+  assert.match(engine, /localCollider\(cx, 1, 4\.12, -1\.02, 0\.66, 1\.5\)/);
+  assert.match(engine, /shelf\(g, -4\.2, -3\.32, Math\.PI \/ 2, 0xb8860b\)/);
+  assert.match(engine, /sofaSideTable: OWNER_CABIN\.sofaSideTable/);
+  assert.match(engine, /coffeeCounter: OWNER_CABIN\.coffeeCounter/);
+  assert.match(engine, /bookshelf: OWNER_CABIN\.bookshelf/);
+  assert.match(engine, /localCollider\(cx, 1, -2\.2, 1\.5, 1\.5, 0\.95\)/);
+  assert.match(engine, /ownerCabinState/);
+  // Wide-plank wood flooring: wide/long staggered planks, walnut
+  // border, one shared capped texture, layered offsets, clear rugs
+  const fl = OWNER_CABIN.flooring;
+  assert.equal(fl.style, "premium-wide-plank-wood");
+  assert.ok(fl.plankWidthM >= 0.35, "wide planks");
+  assert.ok(fl.plankLengthM >= 2.0, "long planks, spacious run");
+  assert.equal(fl.texturePlanks * fl.repeatX, fl.planksAcross);
+  assert.ok(Math.abs(fl.planksAcross * fl.plankWidthM -
+    (fl.rect.maxX - fl.rect.minX)) <= 0.01, "planks fill cabin width");
+  assert.ok(fl.texturePx * fl.texturePx <= 262144, "texture capped");
+  assert.ok(fl.y > fl.baseFloorY && fl.y < fl.loungeRugTopY,
+    "wood between base floor and rugs");
+  assert.ok(fl.polygonOffset < -1 &&
+    fl.borderPolygonOffset < fl.polygonOffset &&
+    fl.pinstripePolygonOffset < fl.borderPolygonOffset, "layered offsets");
+  assert.ok(fl.pinstripeInsetM > fl.borderInsetM + fl.borderWidthM,
+    "pinstripe inside walnut border");
+  assert.match(engine, /widePlankWoodFloor\(\)/);
+  assert.match(engine, /sharedTex\('ownerWidePlankWood', fl\.texturePx, fl\.texturePx/);
+  assert.match(engine, /woodTex\.repeat\.set\(fl\.repeatX, fl\.repeatZ\)/);
+  assert.match(engine, /offsetMat\(0x4a2f1b, fl\.borderPolygonOffset\)/);
+  assert.match(engine, /offsetMat\(0xb8860b, fl\.pinstripePolygonOffset\)/);
+  assert.match(engine, /flooring: OWNER_CABIN\.flooring/);
+  // Full-wall real masterpieces behind the director chair: covers
+  // the solid bay between operable windows from just below ceiling down
+  // exactly to the window sill, one capped local atlas, documented
+  // public-domain/CC0 sources plus original cubist panel (no actual
+  // Picasso), clear sign/CCTV/big screen/assistant.
+  const wp = OWNER_CABIN.wallPaintings;
+  assert.equal(wp.wall, "south");
+  assert.equal(wp.centre.x, wp.chair.x);
+  assert.ok(wp.centre.z > wp.chair.z, "paintings on wall behind chair");
+  assert.equal(wp.panels.length, 5);
+  const sorted = [...wp.panels].sort((a, b) => a.x - b.x);
+  assert.ok(Math.abs(sorted[0].x - sorted[0].w / 2 - 15.33) < 1e-9);
+  assert.ok(Math.abs(sorted[4].x + sorted[4].w / 2 - 19.67) < 1e-9);
+  assert.ok(sorted[0].x - sorted[0].w / 2 > 15.3 &&
+    sorted[4].x + sorted[4].w / 2 < 19.7,
+    "clear of both operable window openings");
+  assert.equal(wp.topY, 3.18, "frame top lowered clear of ceiling");
+  assert.equal(wp.ceilingY, 3.32);
+  assert.equal(wp.totalHeightM, 2.13);
+  assert.ok(Math.abs(wp.pictureLight.topY -
+    (wp.topY + wp.pictureLight.offsetY + wp.pictureLight.radiusM)) < 1e-9);
+  assert.ok(wp.pictureLight.ceilingClearanceM >= 0.06,
+    "complete frame and picture light below ceiling, not cut");
+  assert.equal(wp.bottomY, wp.windowSillY);
+  assert.equal(wp.windowSillY, 1.05, "window bottom edge/sill");
+  for (const panel of sorted) {
+    assert.ok(Math.abs(panel.y - panel.h / 2 - wp.windowSillY) < 1e-9,
+      "painting bottom at window sill");
+    assert.ok(Math.abs(panel.y + panel.h / 2 - wp.topY) < 1e-9,
+      "complete painting top just below ceiling");
+  }
+  assert.deepEqual(sorted.map((panel) => panel.name),
+    ["west", "mona-lisa", "centre", "east", "cubist-ascent"]);
+  assert.equal(sorted[2].x, wp.chair.x);
+  assert.ok(sorted.every((panel, i) => i === 2 || sorted[2].w > panel.w),
+    "large focal centre painting");
+  for (let i = 1; i < sorted.length; i++)
+    assert.ok(Math.abs((sorted[i].x - sorted[i].w / 2) -
+      (sorted[i - 1].x + sorted[i - 1].w / 2) - wp.gapM) < 1e-9,
+      "even gallery panel gaps, no overlap");
+  assert.deepEqual(wp.texturePx, [682, 384]);
+  assert.ok(wp.texturePx[0] * wp.texturePx[1] <= 262144,
+    "painting atlas capped");
+  assert.equal(wp.asset, "src/director-masterpieces.js");
+  assert.deepEqual(wp.artworks.map((a) => a.title), [
+    "The Great Wave off Kanagawa", "Mona Lisa",
+    "Wanderer above the Sea of Fog", "The Starry Night",
+    "Ascent in Facets"]);
+  assert.ok(wp.artworks.every((a) =>
+    /public domain|CC0|original artwork/i.test(a.licence)));
+  assert.ok(wp.artworks.every((a) => !/Picasso/i.test(a.artist) ||
+    /not Picasso/i.test(a.licence)), "no actual Picasso artwork");
+  const { readFileSync: readArt, statSync } = await import("node:fs");
+  const { DIRECTOR_MASTERPIECES_DATA_URI } = await import(
+    "../src/director-masterpieces.js");
+  assert.ok(DIRECTOR_MASTERPIECES_DATA_URI.startsWith(
+    "data:image/jpeg;base64,"));
+  const atlas = Buffer.from(
+    DIRECTOR_MASTERPIECES_DATA_URI.split(",")[1], "base64");
+  assert.equal(atlas[0], 0xff); assert.equal(atlas[1], 0xd8);
+  assert.ok(atlas.length < 200000, "atlas embedded small");
+  assert.ok(statSync(new URL("../src/director-masterpieces.js",
+    import.meta.url)).size < 200000, "atlas module small");
+  const artworkDoc = readArt(new URL("../docs/ARTWORK.md",
+    import.meta.url), "utf8");
+  for (const marker of ["Wanderer above the Sea of Fog",
+      "The Great Wave off Kanagawa", "Mona Lisa", "Leonardo da Vinci",
+      "The Starry Night", "Ascent in Facets", "not a copy",
+      "Picasso died in 1973", "life plus 70", "Picasso Administration",
+      "CC0 1.0", "public-domain", "commons.wikimedia.org"])
+    assert.ok(artworkDoc.includes(marker), `artwork doc missing ${marker}`);
+  assert.ok(wp.canvasZ < wp.frameBackZ &&
+    wp.frameBackZ < wp.accentPanelFrontZ, "no coplanar painting layers");
+  assert.ok(wp.permissionsPlaque.y + wp.permissionsPlaque.h / 2 <
+    wp.windowSillY - 0.08, "plaque below paintings");
+  assert.match(engine, /directorWallPaintings\(\)/);
+  assert.match(engine, /ownerDirectorMasterpieces/);
+  assert.match(engine, /DIRECTOR_MASTERPIECES_DATA_URI/);
+  assert.match(engine, /uv\.setX\(vi, panel\.u\[0\]/);
+  assert.match(engine, /wp\.pictureLight\.offsetY/);
+  assert.match(engine, /wp\.pictureLight\.radiusM/);
+  assert.match(engine, /wallPaintings: OWNER_CABIN\.wallPaintings/);
+  assert.match(engine, /Permissions \\u00b7 Approvals at this desk/);
+});
+
+test("owner cabin generic in every mode, private scene never ships", async () => {
+  const { demoOfficeConfig, scanToOfficeConfig, configToOfficeConfig,
+    ownerToOfficeConfig, liveOfficeConfig } =
+    await import("../src/office-config.js");
+  const { readFileSync, readdirSync } = await import("node:fs");
+  // every mode feeds the same engine shape (owner/assistant/
+  // receptionist/scaling/agents), so the cabin lounge, massage chair,
+  // coffee machine, operable windows and wood flooring — built
+  // once in the shared engine from config names only — appear for
+  // demo, GitHub owner, GitHub repo scan, .clan3d.json and live.
+  const modes = {
+    demo: demoOfficeConfig(),
+    config: configToOfficeConfig({ company: "Acme",
+      owner: { name: "Alex", title: "Founder" },
+      assistant: { name: "June" }, receptionist: { name: "Zoya" },
+      agents: [{ id: "n", name: "Nova", role: "Dev", activity: "desk" }] }, null),
+    live: liveOfficeConfig({ agents: {}, feed: [] }),
+    owner: ownerToOfficeConfig({ profile: { login: "acme", name: "Acme",
+      type: "Organization", followers: 1 }, repos: [], listedRepos: 0,
+      includesPrivate: false, feed: [], roomRepos: [] }, "/clan3d"),
+    scan: scanToOfficeConfig({ owner: { name: "acme" }, feed: [],
+      scan: { repo: { fullName: "acme/widgets", name: "widgets",
+          stars: 1, forks: 0, licence: "MIT" },
+        summary: { files: 3, folders: 1, truncated: false },
+        languages: [], manifests: [], workflows: [], runs: [],
+        readme: { title: "Widgets", headings: [] },
+        pulls: [], issues: [], branches: [{ name: "main" }] },
+      rooms: [], agents: [] }),
+  };
+  for (const [mode, cfg] of Object.entries(modes)) {
+    for (const key of ["owner", "assistant", "receptionist", "scaling", "agents"])
+      assert.ok(cfg[key] != null, `${mode} missing ${key}`);
+    assert.ok(cfg.owner.name && cfg.assistant.name && cfg.receptionist.name,
+      `${mode} cabin names config-driven`);
+  }
+  const engine = readFileSync(new URL("../src/engine.js", import.meta.url), "utf8");
+  for (const marker of ["widePlankWoodFloor()", "massageChair()",
+      "coffeeMachineCounter()", "coffeeTable()", "toggleOwnerWindow",
+      "directorWallPaintings()", "OWNER_CABIN.wallPaintings",
+      "OWNER_CABIN.flooring"])
+    assert.ok(engine.includes(marker), `cabin feature missing ${marker}`);
+  // private personal scene stays out of the generic product entirely
+  const roots = ["../src/", "../docs/", "../examples/", "../sdk/",
+    "../server/", "../adapters/"];
+  const banned = /\b(aria|muse|romantic|kiss|passcode|privatecheck)\b/i;
+  for (const root of roots) {
+    const dir = new URL(root, import.meta.url);
+    const walk = (d) => readdirSync(d, { withFileTypes: true }).flatMap((e) =>
+      e.isDirectory() ? walk(new URL(e.name + "/", d))
+        : [new URL(e.name, d)]);
+    for (const file of walk(dir)) {
+      if (!/\.(js|mjs|py|md|json|html|css)$/.test(file.pathname)) continue;
+      const text = readFileSync(file, "utf8")
+        .replace(/aria-[a-z]+/gi, "").replace(/arial/gi, "");
+      assert.ok(!banned.test(text), `private content in ${file.pathname}`);
+    }
+  }
+});
+
+test("coffee service: assistant/receptionist plan walks counter, brews, serves desk/sofa, returns", () => {
+  for (const actorId of COFFEE_SERVICE.actors) {
+    for (const ownerAt of ["desk", "sofa"]) {
+      const plan = coffeeServicePlan({ actorId, actorName: "June",
+        ownerName: "Alex", ownerAt });
+      assert.deepEqual(plan.phases, ["walk-to-counter", "brew",
+        "carry-to-owner", "handover", "owner-drink", "return", "sit"]);
+      // walk ends at the reserved brew spot facing the machine (west)
+      const last = plan.toCounter[plan.toCounter.length - 1];
+      assert.deepEqual(last, { x: COFFEE_SERVICE.brewSpot.x, z: COFFEE_SERVICE.brewSpot.z });
+      assert.equal(plan.brewSpot.yaw, -Math.PI / 2);
+      assert.ok(plan.brewSec >= 4 && plan.serveSec >= 1.5);
+      // carry ends close enough for a real hand-to-hand handover:
+      // server extends, owner accepts/drinks, only then cup set down
+      assert.ok(Math.hypot(plan.serveSpot.x - plan.handoverCup.x,
+        plan.serveSpot.z - plan.handoverCup.z) <= 1.05, "server reach");
+      assert.ok(Math.hypot(plan.ownerSeat.x - plan.handoverCup.x,
+        plan.ownerSeat.z - plan.handoverCup.z) <= 1.35, "owner reach");
+      assert.ok(plan.handoverSec >= 1.5 && plan.drinkSec >= 2);
+      const serveLast = plan.toServe[plan.toServe.length - 1];
+      assert.equal(serveLast.x, plan.serveSpot.x);
+      assert.equal(serveLast.z, plan.serveSpot.z);
+      if (ownerAt === "desk") assert.deepEqual(plan.serveCup, { x: 17.05, y: 0.86, z: 9.35 });
+      else assert.deepEqual(plan.serveCup, { x: 15.15, y: 0.62, z: 5.5 });
+      // return ends exactly at the actor's own seat
+      const homeLast = plan.toHome[plan.toHome.length - 1];
+      assert.equal(homeLast.x, plan.home.x);
+      assert.equal(homeLast.z, plan.home.z);
+      // generic config names in every bubble, no personal names,
+      // and clean plain text only (no literal unicode escapes)
+      for (const line of Object.values(plan.bubbles)) {
+        assert.ok(!/\b(aria|muse|vi)\b/i.test(line), line);
+        assert.ok(!/\\u|u\/26|[\u2013\u2014\u2026\u2615]/u.test(line), line);
+        assert.equal(line, cleanBubbleText(line));
+      }
+      assert.match(plan.bubbles.serve, /Alex/);
+    }
+  }
+  // receptionist route goes through the hallway + cabin door
+  const rec = coffeeServicePlan({ actorId: "reception", ownerName: "Alex" });
+  assert.ok(rec.toCounter.some(p => p.x === -14.8 && p.z === 0), "lobby door");
+  assert.ok(rec.toCounter.some(p => p.x === 17.5 && p.z === 0), "hallway");
+  assert.ok(rec.toCounter.some(p => p.x === 17.5 && p.z === 2.8), "cabin door");
+  assert.deepEqual(rec.home, { x: -20.55, z: 2.6, yaw: Math.PI / 2 });
+  // spots + paths clear of cabin furniture, no overlap
+  assert.deepEqual(coffeeServiceIssues(), []);
+});
+
+test("coffee service: brew animation states cup fill, steam and status light", () => {
+  assert.equal(coffeeBrewState(0).status, "idle");
+  assert.equal(coffeeBrewState(0.1).status, "heating");
+  const mid = coffeeBrewState(0.5);
+  assert.equal(mid.status, "brewing");
+  assert.ok(mid.fill > 0 && mid.fill < 1 && mid.steam > 0.5);
+  assert.equal(mid.light, "amber");
+  const done = coffeeBrewState(1);
+  assert.deepEqual([done.status, done.fill, done.light], ["ready", 1, "green"]);
+  assert.ok(done.steam > 0, "served cup still steams");
+});
+
+test("coffee bubble text: literal unicode escapes never render", () => {
+  // Regression: a double-escaped coffee symbol showed as u/26...
+  assert.equal(cleanBubbleText("\\u2615 Coffee \\u2014 fresh\\u2026"),
+    "Coffee - fresh...");
+  assert.equal(cleanBubbleText("\\u{1F4AD} Brewing\\u2026"), "Brewing...");
+  assert.equal(cleanBubbleText("\u2615 Here you go \u2014 enjoy"),
+    "Here you go - enjoy");
+  assert.ok(!/\\u|u\/26/.test(cleanBubbleText("\\u2615\\u2014\\u2026")));
+});
+
+test("coffee handover: holder flips at meeting point, owner drinks", () => {
+  assert.deepEqual(coffeeHandoverState(0).cupHolder, "server");
+  const extend = coffeeHandoverState(0.3);
+  assert.equal(extend.phase, "extend");
+  assert.ok(extend.serverReach > 0.8 && extend.ownerReach > 0.8);
+  assert.equal(extend.cupHolder, "server");
+  const transfer = coffeeHandoverState(0.45);
+  assert.equal(transfer.phase, "transfer");
+  assert.equal(transfer.cupHolder, "owner");
+  const drink = coffeeHandoverState(0.7);
+  assert.equal(drink.phase, "drink");
+  assert.ok(drink.drinkLift > 0.8 && drink.headTilt < 0);
+  assert.equal(coffeeHandoverState(1).phase, "place");
+});
+
+test("coffee service: scheduler caps — one at a time, cooldown, alternation, conflicts", () => {
+  const ctx = { busy: false, ownerPresent: true, tourActive: false,
+    permissionActive: false, previewActive: false,
+    assistantAvailable: true, receptionAvailable: true };
+  const sch = createCoffeeScheduler({ firstDelaySec: 75, intervalSec: 240,
+    cooldownSec: 90, tapMinGapSec: 20 });
+  assert.equal(sch.tick(10, ctx), null, "not due yet");
+  assert.equal(sch.tick(75, ctx), "assistant", "scheduled first service");
+  assert.equal(sch.tick(80, ctx), null, "one at a time");
+  assert.equal(sch.tap(80, ctx), null, "tap cannot double-book");
+  assert.equal(sch.finish(85), true);
+  assert.equal(sch.tick(150, ctx), null, "cooldown + interval");
+  assert.equal(sch.tap(90, ctx), null, "tap minimum gap");
+  assert.equal(sch.tap(145, ctx), "reception", "tap alternates actor");
+  sch.finish(190);
+  // conflicts block every trigger
+  for (const bad of [{ tourActive: true }, { permissionActive: true },
+      { previewActive: true }, { ownerPresent: false }, { busy: true }])
+    assert.equal(sch.tap(400, { ...ctx, ...bad }), null, JSON.stringify(bad));
+  // unavailable actor falls back to the other one
+  assert.equal(sch.tap(400, { ...ctx, assistantAvailable: false }), "reception");
+  sch.finish(450);
+  assert.equal(sch.state().served, 3);
+  assert.equal(sch.state().maxConcurrent, 1);
+});
+
+test("coffee service: reserved brew seat prevents overlap; bubble is event-only", () => {
+  const alloc = createSeatAllocator(SEAT_CATALOGUE, WAITING_SPOTS);
+  const first = alloc.reserve("assistant", "coffee");
+  assert.equal(first.kind, "seat");
+  assert.equal(first.seat.id, "coffee-brew");
+  assert.equal(alloc.freeCount("coffee"), 0);
+  alloc.release("assistant");
+  assert.equal(alloc.freeCount("coffee"), 1);
+  assert.ok(BUBBLE_EVENTS.includes("coffee"));
+  const gate = createBubbleGate();
+  assert.equal(gate.trigger("assistant", "coffee", 100, { force: true }), true);
+  assert.equal(gate.trigger("assistant", "idle", 200, { force: true }), false);
+});
+
+test("coffee service: engine wiring tap/schedule/activity, cup/steam/status, guards", async () => {
+  const { readFileSync } = await import("node:fs");
+  const engine = readFileSync(new URL("../src/engine.js", import.meta.url), "utf8");
+  for (const marker of ["coffeeServicePlan", "createCoffeeScheduler",
+      "coffeeBrewState", "startCoffeeService('tap')", "coffeeMachine",
+      "updateCoffeeService(animDt, t)", "coffeeActivityDue = true",
+      "seatAlloc.reserve(actorId, 'coffee')", "updateCoffeeSteam",
+      "an.coffeePose = 'brew'", "an.coffeePose = 'carry'",
+      "'handover' : 'serve'", "an.coffeePose = 'handover'",
+      "ownerH.coffeePose = 'accept'", "coffeeHandoverState",
+      "cleanBubbleText(text)", "eventBubble(an, plan.bubbles.serve",
+      "parentTransform", "coffeeState", "ASSISTANT.name", "RECEPTIONIST_CFG.name"])
+    assert.ok(engine.includes(marker), `coffee wiring missing ${marker}`);
+  // receptionist/assistant behaviour guards while away making coffee
+  assert.ok(engine.includes("if (an.coffeeService) { /* away making coffee"));
+  assert.ok(engine.includes("if (!an || an.coffeeService) return; /* coffee service owns"));
+  // no private/personal content in the coffee action
+  const life = readFileSync(new URL("../src/office-life.js", import.meta.url), "utf8");
+  const coffeeSection = life.slice(life.indexOf("Coffee service for the owner"));
+  assert.ok(!/\b(aria|muse|romantic|kiss|passcode)\b/i.test(coffeeSection));
 });

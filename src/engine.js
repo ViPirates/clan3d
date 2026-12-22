@@ -6,7 +6,8 @@ import { createSeatAllocator, SEAT_CATALOGUE, WAITING_SPOTS } from './seats.js';
 import { planOffice, routeToMainHall, routeFromMainHall, routeBetweenRooms, SCALING as SCALING_STD, cityPlanFor, floorVisible, floorViewLabel, floorLayerPlan, RENDER_STABILITY, STAIRWELL, STAIR_SIDE_ROOMS, STAIRCASE_WINDOW, stairGroundY, stairEyeY, staircaseCctvFrame, nearCoplanarPairs, flickerAuditIssues, canvasTexScale, MEMORY_BUDGET, memoryEstimate, textureLoadScale } from './scaling.js';
 import { speechLines, createBubbleGate, bubbleAudience, sameFloorProximity, edgeEntered, BUBBLE_RULES, tourReply, tourStops, cctvFrame, controllerVisible, reviewLines, createActivityScheduler, withCctvUnitsHidden, followCamPose, clampFollowPos, createDoorState,
   TOP_WALL_HEIGHT, TOP_DOOR_HEIGHT, DOOR_PANEL_HEIGHT, receptionGreetings, RECEPTIONIST, WINDOW_OPENINGS, WALL_LINES, planResearchVisit, RESEARCH_SPOTS, researchBubble,
-  BOOKSHELF, BOOK_PAGE, bookPageFlipAngle, researchShelfYaw, WALK_SPEED, walkSpeedMps, createSecondFingerSprint } from './office-life.js';
+  BOOKSHELF, BOOK_PAGE, bookPageFlipAngle, researchShelfYaw, WALK_SPEED, walkSpeedMps, createSecondFingerSprint, createWindowToggle, OWNER_CABIN, COFFEE_SERVICE, coffeeServicePlan, createCoffeeScheduler, coffeeBrewState, coffeeHandoverState, cleanBubbleText, TOP_VIEW_PACKING, topViewPackingIssues, OWNER_BUBBLE_LAYOUT, ownerBubbleLayout, ownerBubbleIssues, bubbleFadeOpacity } from './office-life.js';
+import { DIRECTOR_MASTERPIECES_DATA_URI } from './director-masterpieces.js';
 const THREE = window.THREE;
 export function startOffice(CFG) {
   'use strict';
@@ -388,6 +389,8 @@ export function startOffice(CFG) {
      size on both faces, real holes in the wall, transparent glass.
      No painted/opaque window panels anywhere. */
   var windowGroups = [];
+  var operableWindows = []; /* owner cabin casements: tap to open/close */
+  var windowHitTargets = [];
   var realGlassMat = new THREE.MeshLambertMaterial({ color: 0xbfe0f2,
     transparent: true, opacity: 0.18, side: THREE.DoubleSide, depthWrite: false,
     emissive: 0x9fc8e0, emissiveIntensity: 0.12 });
@@ -405,10 +408,49 @@ export function startOffice(CFG) {
     });
     box(g, o.w + 0.14, 0.09, 0.3, fm, 0, o.y + o.h / 2 + 0.02, 0).userData.topKeep = true;
     box(g, o.w + 0.3, 0.07, 0.42, mat(WHITE, 0.6), 0, o.y - o.h / 2 - 0.04, 0).userData.topKeep = true;
+    if (o.operable) {
+      /* Casement pair: two sashes hinged at the outer jambs, swinging
+         OUTWARD (south, +z) so they never hit desk/plants inside.
+         Same matched opening/frame/sill as every real window; tap a
+         sash to open/close (see pickAgent + updateWindows). Sash
+         pivots are dynamic so static merge never bakes them shut. */
+      var sashW = o.w / 2 - 0.04, sashes = [];
+      [-1, 1].forEach(function (sgn) {
+        var pivot = new THREE.Group();
+        pivot.position.set(sgn * (o.w / 2 - 0.02), o.y, 0);
+        pivot.userData.dynamic = true;
+        g.add(pivot);
+        var cxS = -sgn * sashW / 2; /* sash extends toward centre */
+        var sGlass = plane(pivot, sashW - 0.08, o.h - 0.1, realGlassMat, cxS, 0, 0);
+        sGlass.userData.topKeep = true; sGlass.renderOrder = 4;
+        sGlass.userData.windowName = o.name;
+        windowHitTargets.push(sGlass);
+        [-(o.h / 2 - 0.035), o.h / 2 - 0.035].forEach(function (ry2) {
+          box(pivot, sashW, 0.07, 0.07, fm, cxS, ry2, 0).userData.topKeep = true;
+        });
+        box(pivot, 0.07, o.h, 0.07, fm, cxS - sashW / 2 + 0.035, 0, 0).userData.topKeep = true;
+        box(pivot, 0.07, o.h, 0.07, fm, cxS + sashW / 2 - 0.035, 0, 0).userData.topKeep = true;
+        box(pivot, sashW - 0.1, 0.045, 0.05, fm, cxS, 0, 0).userData.topKeep = true;
+        /* handle near the meeting stile, inside face */
+        var handle = cyl(pivot, 0.02, 0.02, 0.3, mat(STEEL, 0.35, 0.7),
+          -sgn * (sashW - 0.12), -0.1, -0.09);
+        handle.userData.topKeep = true;
+        sashes.push({ pivot: pivot, sgn: sgn });
+      });
+      operableWindows.push({ name: o.name, at: o.at, sashes: sashes,
+        machine: createWindowToggle() });
+      return g;
+    }
     box(g, 0.055, o.h, 0.06, fm, 0, o.y, 0).userData.topKeep = true;
     box(g, o.w, 0.055, 0.06, fm, 0, o.y, 0).userData.topKeep = true;
     var glass = plane(g, o.w, o.h, realGlassMat, 0, o.y, 0);
-    glass.userData.topWindow = 1; glass.renderOrder = 4;
+    /* topKeep, NOT topWindow: the window GROUP already scales to the
+       2.50m cut wall in Top View. Tagging the glass topWindow scaled
+       it a second time, dropping its top to y2.17 and leaving an
+       empty see-through strip above every window (user feedback).
+       Single-scaled, glass top is y2.43 and the frame header packs
+       the rest shut to the cut wall. See TOP_VIEW_PACKING. */
+    glass.userData.topKeep = true; glass.renderOrder = 4;
     /* subtle reflection streak, still see-through */
     var streak = plane(g, o.w * 0.32, o.h * 0.92,
       new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.07, depthWrite: false, side: THREE.DoubleSide }),
@@ -623,6 +665,25 @@ export function startOffice(CFG) {
     });
   }
 
+  function toggleOwnerWindow(name) {
+    var win = null;
+    operableWindows.forEach(function (w) { if (w.name === name) win = w; });
+    if (!win) return false;
+    var nowOpen = win.machine.toggle();
+    showToast(OWNER_OFFICE_LABEL + ' window ' + (nowOpen ? 'opening' : 'closing'));
+    return nowOpen;
+  }
+  function updateWindows(dt) {
+    operableWindows.forEach(function (win) {
+      var angle = win.machine.step(dt, reducedMotion);
+      win.sashes.forEach(function (sash) {
+        /* left sash (sgn -1, extends +x) rotates -angle, right +angle:
+           both swing outward (+z, away from the cabin interior) */
+        sash.pivot.rotation.y = sash.sgn * angle;
+      });
+    });
+  }
+
   /* ================= Shared furniture builders ================= */
   function plant(parent, x, z, s, baseY) {
     s = s || 1;
@@ -780,7 +841,6 @@ export function startOffice(CFG) {
   function signPlane(text, sub, accentCss, w, h) {
     var tex = canvasTex(1024, Math.round(1024 * h / w), function (ctx, cw, ch) {
       ctx.fillStyle = accentCss; ctx.fillRect(0, 0, cw, ch);
-      ctx.fillStyle = 'rgba(255,255,255,0.16)'; ctx.fillRect(0, ch - 14, cw, 14);
       ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center';
       ctx.font = '800 ' + (sub ? 92 : 104) + 'px Arial';
       ctx.fillText(text, cw / 2, sub ? ch / 2 - 8 : ch / 2 + 38);
@@ -788,6 +848,16 @@ export function startOffice(CFG) {
       ctx.textAlign = 'left';
     });
     return texMat(tex, false);
+  }
+  /* Room main banners + backings stay visible in EVERY view. Their
+     top (y3.23) is above the 2.50m top-view cut wall, so the top
+     collector used to hide them as floating headers — every room
+     main banner vanished in Top View (user feedback). Banner bottom
+     y2.49 sits packed on the cut wall: solid, aligned, no strip. */
+  function mainBanner(mesh) {
+    mesh.userData.topKeep = true;
+    mesh.userData.mainBanner = true;
+    return mesh;
   }
 
 
@@ -1128,12 +1198,14 @@ export function startOffice(CFG) {
     var tex = canvasTex(640, sub ? 160 : 119, function (ctx, cw0, ch0) {
       ctx.scale(cw0 / 1024, ch0 / (sub ? 256 : 190));
       var cw = 1024, ch = sub ? 256 : 190;
-      ctx.fillStyle = dark ? 'rgba(10,14,20,0.9)' : 'rgba(255,255,255,0.94)';
-      ctx.beginPath();
-      if (ctx.roundRect) ctx.roundRect(8, 8, cw - 16, ch - 16, 44); else ctx.rect(8, 8, cw - 16, ch - 16);
-      ctx.fill();
-      ctx.strokeStyle = accentCss; ctx.lineWidth = 10; ctx.stroke();
-      ctx.fillStyle = accentCss; ctx.fillRect(8, ch - 26, cw - 16, 10);
+      /* Full-bleed solid banner: the old rounded rect was inset from
+         the canvas edge, leaving a transparent see-through strip
+         around every room/CAM banner (user feedback). Fill the whole
+         canvas, accent border inside the edge, no empty margin. */
+      ctx.fillStyle = dark ? 'rgba(10,14,20,0.96)' : 'rgba(255,255,255,0.97)';
+      ctx.fillRect(0, 0, cw, ch);
+      ctx.strokeStyle = accentCss; ctx.lineWidth = 12;
+      ctx.strokeRect(6, 6, cw - 12, ch - 12);
       ctx.textAlign = 'center'; ctx.fillStyle = dark ? '#ffffff' : '#17202c';
       var titleSize = 118;
       ctx.font = '800 ' + titleSize + 'px Arial';
@@ -1455,9 +1527,9 @@ export function startOffice(CFG) {
     roomCollider(a, 2.85, 4.3, 0.45, 0.45);
     /* hallway sign above door */
     var signZ = a.side * 2 - a.side * 0.14;
-    var sign = plane(scene, 2.9, 0.74, signPlane(a.project, a.sub, a.accent, 2.9, 0.74),
-      a.cx, (a.y || 0) + 2.86, signZ, a.side > 0 ? Math.PI : 0);
-    box(scene, 3.02, 0.86, 0.06, mat(TRIM, 0.5, 0.3), a.cx, (a.y || 0) + 2.86, a.side * 2 - a.side * 0.1);
+    var sign = mainBanner(plane(scene, 2.9, 0.74, signPlane(a.project, a.sub, a.accent, 2.9, 0.74),
+      a.cx, (a.y || 0) + 2.86, signZ, a.side > 0 ? Math.PI : 0));
+    mainBanner(box(scene, 3.02, 0.86, 0.06, mat(TRIM, 0.5, 0.3), a.cx, (a.y || 0) + 2.86, a.side * 2 - a.side * 0.1));
     if (!opts.empty) { sign.userData.agentId = a.id; clickTargets.push(sign); }
     /* glass sidelight beside door (hallway side) */
     var glass = plane(scene, 1.15, 2.42, new THREE.MeshLambertMaterial({
@@ -1735,8 +1807,8 @@ export function startOffice(CFG) {
     cyl(g, 0.17, 0.23, 0.34, new THREE.MeshLambertMaterial({ color: 0xfff3d6, emissive: 0xffdf9e, emissiveIntensity: 0.9 }), -3.95, 1.62, -4.25);
     plant(g, -3.9, 4.3, 1.0); localCollider(cx, 1, -3.9, 4.3, 0.6, 0.6);
     plant(g, 3.85, 4.3, 0.9); localCollider(cx, 1, 3.85, 4.3, 0.6, 0.6);
-    plane(scene, 2.9, 0.74, signPlane('Rest Room', 'Done \u00b7 Idle \u00b7 Breaks', '#4d7c6f', 2.9, 0.74), cx, 2.86, 1.86, Math.PI);
-    box(scene, 3.02, 0.86, 0.06, mat(TRIM, 0.5, 0.3), cx, 2.86, 1.9);
+    mainBanner(plane(scene, 2.9, 0.74, signPlane('Rest Room', 'Done \u00b7 Idle \u00b7 Breaks', '#4d7c6f', 2.9, 0.74), cx, 2.86, 1.86, Math.PI));
+    mainBanner(box(scene, 3.02, 0.86, 0.06, mat(TRIM, 0.5, 0.3), cx, 2.86, 1.9));
     cameraUnit(g, 3.95, 2.85, 4.35, Math.atan2(-3.95, -7.55), 'CAM \u00b7 Rest Room');
     roomTopSign(g, 'Rest Room', 'Done \u00b7 Idle', '#4d7c6f', -1.5, 2.55, 3.55, null);
   })();
@@ -1750,24 +1822,191 @@ export function startOffice(CFG) {
     box(g, 8.9, 0.58, 0.06, mat(0x27324a, 0.92), 0, 3.11, -4.9).userData.wallKind = 'back';
     box(g, 4.35, 1.74, 0.06, mat(0x27324a, 0.92), 0, 1.95, -4.9).userData.wallKind = 'back';
     box(g, 8.9, 0.5, 0.07, mat(0xf5b93f, 0.85), 0, 0.25, -4.88);
+    /* Premium wide-plank wood flooring (generic, every mode): warm
+       natural-oak planks running door -> desk so the cabin reads
+       longer and more spacious, long staggered joints, dark-walnut
+       border and brass pinstripe tying into the walnut desk, oak
+       coffee table, navy sofa and cream rugs. One shared capped
+       512px texture (4 planks per tile, repeated 5x2 = 20 wide
+       planks across), layered above the base office floor and below
+       both rugs with distinct polygon offsets, so nothing flickers.
+       Floor only: no collider, furniture and walkway footprints
+       unchanged. Spec: OWNER_CABIN.flooring. */
+    (function widePlankWoodFloor() {
+      var fl = OWNER_CABIN.flooring;
+      var wM = fl.rect.maxX - fl.rect.minX, dM = fl.rect.maxZ - fl.rect.minZ;
+      var woodTex = sharedTex('ownerWidePlankWood', fl.texturePx, fl.texturePx,
+        function (ctx, w, h) {
+          /* 4 wide planks per tile, long axis vertical in texture
+             space (= cabin depth, door -> desk). Deterministic grain
+             (no Math.random: identical every load, no shimmer). */
+          var tones = ['#a9743f', '#b07d47', '#9d6a39', '#ac7842'];
+          var pw = w / fl.texturePlanks;
+          for (var pIdx = 0; pIdx < fl.texturePlanks; pIdx++) {
+            var px = pIdx * pw;
+            ctx.fillStyle = tones[pIdx]; ctx.fillRect(px, 0, pw, h);
+            /* soft long grain streaks, varied per plank */
+            for (var gl = 0; gl < 22; gl++) {
+              var seed = pIdx * 131 + gl * 37 + 11;
+              var gx = px + 6 + (seed * 29) % (pw - 12);
+              ctx.strokeStyle = gl % 4 === 0
+                ? 'rgba(90,55,25,0.30)' : 'rgba(122,76,38,0.20)';
+              ctx.lineWidth = gl % 5 === 0 ? 2.0 : 1.1;
+              ctx.beginPath(); ctx.moveTo(gx, -8);
+              ctx.bezierCurveTo(gx + ((seed % 9) - 4), h * 0.33,
+                gx + ((seed % 7) - 3), h * 0.66, gx + ((seed % 5) - 2), h + 8);
+              ctx.stroke();
+            }
+            /* a few elongated knots, kept subtle */
+            for (var kn = 0; kn < 2; kn++) {
+              var kSeed = pIdx * 57 + kn * 89 + 23;
+              var kx = px + pw * (0.3 + (kSeed % 40) / 100);
+              var ky = (kSeed * 67) % h;
+              ctx.strokeStyle = 'rgba(84,50,22,0.35)'; ctx.lineWidth = 1.4;
+              ctx.beginPath(); ctx.ellipse(kx, ky, 4.5, 10, 0, 0, 7); ctx.stroke();
+              ctx.beginPath(); ctx.ellipse(kx, ky, 2, 5, 0, 0, 7); ctx.stroke();
+            }
+            /* staggered end joints: each plank breaks at a different
+               height, so joints never line up across the room */
+            var jointY = ((pIdx * 197 + 83) % 360) + 60;
+            ctx.fillStyle = 'rgba(70,42,18,0.65)';
+            ctx.fillRect(px, jointY, pw, 2.5);
+            ctx.fillRect(px, (jointY + h / 2) % h, pw, 2.5);
+            /* plank side seam + a light edge so planks read wide */
+            ctx.fillStyle = 'rgba(70,42,18,0.70)'; ctx.fillRect(px, 0, 2.5, h);
+            ctx.fillStyle = 'rgba(255,226,180,0.16)';
+            ctx.fillRect(px + 2.5, 0, 2, h);
+          }
+        });
+      woodTex.wrapS = woodTex.wrapT = THREE.RepeatWrapping;
+      woodTex.repeat.set(fl.repeatX, fl.repeatZ);
+      var wood = plane(g, wM, dM, new THREE.MeshLambertMaterial({
+        map: woodTex, polygonOffset: true,
+        polygonOffsetFactor: fl.polygonOffset,
+        polygonOffsetUnits: fl.polygonOffset }),
+        0, fl.y, 0, 0, -Math.PI / 2);
+      wood.userData.topKeep = true; wood.receiveShadow = false;
+      /* dark-walnut border + brass pinstripe: non-overlapping strip
+         segments (corners never double-drawn), own offsets */
+      function border(inset, width, material, y) {
+        var hx = wM / 2 - inset, hz = dM / 2 - inset;
+        [[2 * hx, width, 0, -hz + width / 2], [2 * hx, width, 0, hz - width / 2],
+         [width, 2 * hz - 2 * width, -hx + width / 2, 0],
+         [width, 2 * hz - 2 * width, hx - width / 2, 0]].forEach(function (s) {
+          var strip = plane(g, s[0], s[1], material, s[2], y, s[3], 0, -Math.PI / 2);
+          strip.userData.topKeep = true; strip.receiveShadow = false;
+        });
+      }
+      border(fl.borderInsetM, fl.borderWidthM,
+        offsetMat(0x4a2f1b, fl.borderPolygonOffset), fl.y + 0.004);
+      border(fl.pinstripeInsetM, fl.pinstripeWidthM,
+        offsetMat(0xb8860b, fl.pinstripePolygonOffset), fl.y + 0.006);
+    })();
     rbox(g, 6.0, 0.05, 4.8, 0.01, mat(0x27324a, 0.98), 0, 0.045, -1.7);
     rbox(g, 5.5, 0.05, 4.3, 0.01, mat(0xe8e2d4, 0.98), 0, 0.095, -1.7);
-    /* permissions board on the back wall */
-    var boardTex = canvasTex(1024, 520, function (ctx, w, h) {
+    /* Full-wall rare masterpieces behind the director chair: real
+       public-domain images (Hokusai Great Wave, Leonardo Mona Lisa,
+       Friedrich Wanderer centre, Van Gogh Starry Night) plus an
+       original cubist-style Ascent (not a Picasso copy; Picasso is
+       still copyrighted) in one local capped atlas,
+       covering the solid bay between operable windows from just
+       below the ceiling (complete frame/light visible, never cut)
+       down exactly to the window sill/bottom edge. Sources
+       and licences: docs/ARTWORK.md. Walnut frames, slim cream mats,
+       brass trim and integrated picture-light strips; topKeep so
+       visible in top/walk/CCTV. Spec: OWNER_CABIN.wallPaintings. */
+    (function directorWallPaintings() {
+      var wp = OWNER_CABIN.wallPaintings;
+      /* Dark premium placeholder only until the local atlas loads;
+         one shared texture upload, capped 682x384, no per-frame work. */
+      var artTex = sharedTex('ownerDirectorPaintingsPlaceholder', 64, 36,
+        function (ctx, w, h) {
+          var g = ctx.createLinearGradient(0, 0, 0, h);
+          g.addColorStop(0, '#31556b'); g.addColorStop(1, '#16283d');
+          ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+        });
+      var frameM = mat(0x3d2f21, 0.5), brassM = mat(0xb8860b, 0.4, 0.65),
+        matM = mat(0xf1e8d2, 0.92);
+      var artM = new THREE.MeshLambertMaterial({ map: artTex,
+        emissive: 0xffffff, emissiveMap: artTex, emissiveIntensity: 0.34,
+        side: THREE.DoubleSide,
+        polygonOffset: true, polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2 });
+      if (!sharedTexCache.ownerDirectorMasterpieces) {
+        sharedTexCache.ownerDirectorMasterpieces = new THREE.TextureLoader().load(
+          DIRECTOR_MASTERPIECES_DATA_URI,
+          function (tex) {
+            tex.colorSpace = THREE.SRGBColorSpace;
+            tex.generateMipmaps = true;
+            tex.minFilter = THREE.LinearMipmapLinearFilter;
+            tex.magFilter = THREE.LinearFilter;
+            tex.anisotropy = Math.min(RENDER_STABILITY.maxAnisotropy,
+              renderer.capabilities.getMaxAnisotropy());
+            artM.map = tex; artM.emissiveMap = tex; artM.needsUpdate = true;
+          });
+      } else {
+        artM.map = sharedTexCache.ownerDirectorMasterpieces;
+        artM.emissiveMap = sharedTexCache.ownerDirectorMasterpieces;
+      }
+      wp.panels.forEach(function (panel) {
+        var localX = cx - panel.x; /* group is rotated PI: local x mirrors */
+        var frame = rbox(g, panel.w, panel.h, wp.frameDepthM, 0.025,
+          frameM, localX, panel.y, -4.80);
+        frame.userData.topKeep = true;
+        var innerW = panel.w - 0.10, innerH = panel.h - 0.10;
+        var mount = plane(g, innerW + 0.04, innerH + 0.04, matM,
+          localX, panel.y, -4.762);
+        mount.userData.topKeep = true;
+        /* canvas plane with this panel's crop of the shared atlas */
+        var geo = new THREE.PlaneGeometry(innerW, innerH);
+        var uv = geo.attributes.uv;
+        for (var vi = 0; vi < uv.count; vi++)
+          uv.setX(vi, panel.u[0] + (panel.u[1] - panel.u[0]) * uv.getX(vi));
+        var canvas = new THREE.Mesh(geo, artM);
+        canvas.position.set(localX, panel.y, -4.755);
+        canvas.userData.topKeep = true; canvas.userData.wallPainting = panel.name;
+        frame.userData.wallPainting = panel.name; g.add(canvas);
+        /* slim brass inner trim, proud of the canvas by 3mm only */
+        [[innerW + 0.04, 0.025, 0, innerH / 2 + 0.012],
+         [innerW + 0.04, 0.025, 0, -innerH / 2 - 0.012],
+         [0.025, innerH + 0.04, -innerW / 2 - 0.012, 0],
+         [0.025, innerH + 0.04, innerW / 2 + 0.012, 0]].forEach(function (t) {
+          var trim = box(g, t[0], t[1], 0.018, brassM,
+            localX + t[2], panel.y + t[3], -4.752);
+          trim.userData.topKeep = true;
+        });
+        /* integrated brass picture-light strip on the top frame edge,
+           below the ceiling and clear of the window headers */
+        var lightY = panel.y + panel.h / 2 + wp.pictureLight.offsetY;
+        [-0.28, 0.28].forEach(function (fx) {
+          var arm = cyl(g, 0.012, 0.012, 0.16, brassM,
+            localX + fx * panel.w, lightY, -4.75);
+          arm.rotation.x = Math.PI / 2; arm.userData.topKeep = true;
+        });
+        var bar = cyl(g, wp.pictureLight.radiusM, wp.pictureLight.radiusM,
+          panel.w * 0.62, brassM,
+          localX, lightY, -4.67);
+        bar.rotation.z = Math.PI / 2; bar.userData.topKeep = true;
+        var glow = box(g, panel.w * 0.56, 0.018, 0.018,
+          new THREE.MeshLambertMaterial({ color: 0xfff2cc,
+            emissive: 0xffe9a8, emissiveIntensity: 1.35 }),
+          localX, lightY - 0.032, -4.67);
+        glow.userData.topKeep = true;
+      });
+    })();
+    /* slim permissions plaque below the paintings */
+    var boardTex = canvasTex(1024, 176, function (ctx, w, h) {
       ctx.fillStyle = '#10151d'; ctx.fillRect(0, 0, w, h);
-      ctx.fillStyle = '#b8860b'; ctx.fillRect(0, 0, w, 92);
-      ctx.fillStyle = '#ffffff'; ctx.font = '800 46px Arial';
-      ctx.fillText(OWNER.name + ' \u2014 ' + OWNER.title, 36, 64);
-      ctx.fillStyle = '#2ee06f'; ctx.beginPath(); ctx.arc(58, 168, 14, 0, 7); ctx.fill();
-      ctx.fillStyle = '#eef3fa'; ctx.font = '700 44px Arial';
-      ctx.fillText('No permission requests waiting', 94, 184);
-      ctx.fillStyle = '#93a3ba'; ctx.font = '500 38px Arial';
-      wrapText(ctx, 'When an agent needs a decision, it walks here and waits at this desk with the exact request.', 36, 268, w - 72, 52, 3);
-      ctx.font = '600 30px Arial';
-      ctx.fillText(DATA_LABEL, 36, h - 36);
+      ctx.fillStyle = '#b8860b'; ctx.fillRect(0, 0, w, 14);
+      ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center';
+      ctx.font = '800 48px Arial';
+      ctx.fillText(OWNER.name + ' \u2014 ' + OWNER.title, w / 2, 78);
+      ctx.fillStyle = '#c9d5e5'; ctx.font = '600 34px Arial';
+      ctx.fillText('Permissions \u00b7 Approvals at this desk', w / 2, 132);
+      ctx.textAlign = 'left';
     });
-    wallScreen(g, 4.1, 2.08, texMat(boardTex, true), 0, 2.18, -4.8, 0, false);
-    /* owner cabin: best windows, wider, flanking the permissions board */
+    wallScreen(g, 2.9, 0.5, texMat(boardTex, true), 0, 0.62, -4.8, 0, false);
+    /* owner cabin: best windows, wider, flanking the paintings */
     /* big manager desk */
     rbox(g, 3.7, 0.09, 1.25, 0.03, mat(0x5b4632, 0.5), 0, 0.76, -2.7);
     box(g, 3.3, 0.68, 0.08, mat(0x3d2f21, 0.6), 0, 0.38, -2.18);
@@ -1795,7 +2034,7 @@ export function startOffice(CFG) {
     box(g, 0.5, 0.03, 0.36, mat(WHITE, 0.9), 1.58, 0.88, -3.02).rotation.y = 0.12;
     cyl(g, 0.055, 0.048, 0.12, mat(0xf5b93f, 0.5), -1.68, 0.87, -3.05);
     /* Owner seated at the desk, centred on the chair */
-    buildAgent({ id:'owner', project:OWNER.name + ' \u00b7 ' + OWNER.title, sub:OWNER.title, accent:'#f5b93f', accentHex:0xf5b93f,
+    buildAgent({ id:'owner', agentName:OWNER.name, project:OWNER.name + ' \u00b7 ' + OWNER.title, sub:OWNER.title, accent:'#f5b93f', accentHex:0xf5b93f,
       state:'working', bubble:'Owner office', task:'', startMin:0, last:'', side:1, cx:cx,
       greeting:'Hello! I\u2019m ' + OWNER.name + ', ' + OWNER.title + '. Approvals and final decisions happen here.',
       shirt:0x1f2a44, skin:0xc98d64, hair:0x1c1917, hairStyle:'cap', headphones:false }, g, 0, -3.95);
@@ -1814,23 +2053,174 @@ export function startOffice(CFG) {
     pcTower(g, 2.1, 4.07, 0, 0xf5b93f);
     cyl(g, 0.05, 0.044, 0.11, mat(0xf5b93f, 0.5), 2.28, 0.83, 3.65);
     box(g, 0.36, 0.015, 0.5, mat(WHITE, 0.9), 2.32, 0.78, 4.13).rotation.y = -0.15;
-    buildAgent({ id:'assistant', project:ASSISTANT.name + ' \u00b7 Assistant', sub:'Assistant', accent:'#f5b93f', accentHex:0xf5b93f,
+    buildAgent({ id:'assistant', agentName:ASSISTANT.name, project:ASSISTANT.name + ' \u00b7 Assistant', sub:'Assistant', accent:'#f5b93f', accentHex:0xf5b93f,
       state:'working', bubble:'Assistant', task:'', startMin:0, last:'', side:1, cx:cx,
       greeting:'Hello! I\u2019m ' + ASSISTANT.name + ', coordinating ' + AGENTS.length + ' agents in this office.',
       shirt:0x374151, skin:0xe0ac84, hair:0x292524, hairStyle:'bun', headphones:true }, g, 3.05, 3.07);
     localCollider(cx, 1, 3.05, 3.07, 0.75, 0.75);
-    officeChair(g, -1.25, -1.3, Math.PI + 0.18, 0x4b5563); localCollider(cx, 1, -1.25, -1.3, 0.7, 0.7);
-    officeChair(g, 1.25, -1.3, Math.PI - 0.18, 0x4b5563); localCollider(cx, 1, 1.25, -1.3, 0.7, 0.7);
-    shelf(g, -4.15, -3.25, Math.PI / 2, 0xb8860b); localCollider(cx, 1, -4.15, -3.25, 0.6, 1.7);
+    /* guest chairs spaced wider for a spacious desk zone; the
+       permission spot between them stays completely clear */
+    officeChair(g, -1.6, -1.3, Math.PI + 0.18, 0x4b5563); localCollider(cx, 1, -1.6, -1.3, 0.7, 0.7);
+    officeChair(g, 1.6, -1.3, Math.PI - 0.18, 0x4b5563); localCollider(cx, 1, 1.6, -1.3, 0.7, 0.7);
+    /* bookshelf shifted a little toward the south window
+       (world centre 21.7,10.32) to free lounge-side space */
+    shelf(g, -4.2, -3.32, Math.PI / 2, 0xb8860b); localCollider(cx, 1, -4.2, -3.32, 0.48, 1.58);
+    /* ===== Spacious lounge zone (west/centre) =====
+       Sofa on the west wall facing the east big screen, coffee table
+       in front of it, massage chair facing the screen, side table,
+       floor lamp, pendants and wall art. Footprints are the audited
+       OWNER_CABIN/FURNITURE_RECTS plan: the centre walkway
+       (door -> permission desk) and assistant desk stay clear, and
+       nothing overlaps sofa/coffee/massage/console/door swing. */
+    rbox(g, 6.3, 0.025, 2.0, 0.01, mat(0x334155, 0.98), 0, 0.032, 1.85);
+    rbox(g, 5.9, 0.02, 1.7, 0.01, mat(0xe8e2d4, 0.98), 0, 0.052, 1.85);
     sofa(g, 3.95, 1.5, -Math.PI / 2, 0x27324a, 2.3); localCollider(cx, 1, 3.95, 1.5, 1.1, 2.5);
+    /* coffee table: long axis along the sofa, tray + books + cup */
+    (function coffeeTable() {
+      var ct = new THREE.Group(); ct.position.set(2.5, 0, 1.5); g.add(ct);
+      rbox(ct, 0.85, 0.06, 1.5, 0.02, mat(OAK, 0.5), 0, 0.44, 0);
+      rbox(ct, 0.7, 0.04, 1.3, 0.01, mat(OAK_DARK, 0.6), 0, 0.16, 0);
+      [[-0.34, -0.64], [0.34, -0.64], [-0.34, 0.64], [0.34, 0.64]].forEach(function (leg) {
+        box(ct, 0.06, 0.42, 0.06, mat(CHARCOAL, 0.5, 0.5), leg[0], 0.21, leg[1]);
+      });
+      rbox(ct, 0.5, 0.03, 0.7, 0.01, mat(0x2b3442, 0.6), 0, 0.485, -0.3); /* tray */
+      cyl(ct, 0.055, 0.045, 0.1, mat(0xf5b93f, 0.5), -0.12, 0.55, -0.42);
+      cyl(ct, 0.07, 0.05, 0.16, mat(0x9fc8e0, 0.4), 0.13, 0.58, -0.18); /* carafe */
+      box(ct, 0.34, 0.045, 0.46, mat(0xb91c1c, 0.8), 0, 0.495, 0.38).rotation.y = 0.14;
+      box(ct, 0.3, 0.04, 0.42, mat(0x1d4ed8, 0.8), 0.02, 0.54, 0.4).rotation.y = -0.08;
+      box(ct, 0.4, 0.03, 0.55, mat(WHITE, 0.9), 0, 0.2, 0.25).rotation.y = 0.1;
+      localCollider(cx, 1, 2.5, 1.5, 0.85, 1.5);
+    })();
+    /* massage chair facing the big screen (local -x = world +x/east):
+       reclined back, headrest, armrests, leg rest, side controls */
+    (function massageChair() {
+      var mc = new THREE.Group(); mc.position.set(-2.2, 0, 1.5);
+      mc.rotation.y = -Math.PI / 2; g.add(mc); /* faces +z of group */
+      var leather = mat(0x3b2f2f, 0.75), trimM = mat(0xb8860b, 0.45, 0.5);
+      rbox(mc, 0.8, 0.22, 1.05, 0.06, mat(0x23272e, 0.6), 0, 0.14, 0.05); /* base */
+      rbox(mc, 0.72, 0.18, 0.62, 0.07, leather, 0, 0.42, 0.12); /* seat */
+      var back = rbox(mc, 0.72, 1.05, 0.2, 0.08, leather, 0, 0.92, -0.32);
+      back.rotation.x = 0.32; /* reclined */
+      var head = rbox(mc, 0.44, 0.3, 0.16, 0.07, leather, 0, 1.42, -0.48);
+      head.rotation.x = 0.32;
+      rbox(mc, 0.5, 0.1, 0.06, 0.03, trimM, 0, 1.08, -0.2).rotation.x = 0.32;
+      [-0.44, 0.44].forEach(function (ax) {
+        rbox(mc, 0.16, 0.34, 0.85, 0.06, leather, ax, 0.52, 0.02); /* arms */
+        rbox(mc, 0.18, 0.06, 0.5, 0.03, trimM, ax, 0.72, 0.08);
+      });
+      var leg = rbox(mc, 0.62, 0.16, 0.55, 0.06, leather, 0, 0.3, 0.62);
+      leg.rotation.x = -0.22; /* raised leg rest */
+      rbox(mc, 0.2, 0.04, 0.3, 0.01, mat(0x14171c, 0.5), 0.44, 0.78, 0.28);
+      sph(mc, 0.028, new THREE.MeshLambertMaterial({ color: 0x2ee06f,
+        emissive: 0x2ee06f, emissiveIntensity: 1.2 }), 0.44, 0.81, 0.22);
+      localCollider(cx, 1, -2.2, 1.5, 1.5, 0.95);
+    })();
+    /* round side table beside the massage chair + book and cup */
+    cyl(g, 0.28, 0.28, 0.05, mat(OAK, 0.5), -2.2, 0.56, 2.65);
+    cyl(g, 0.035, 0.035, 0.54, mat(CHARCOAL, 0.5, 0.5), -2.2, 0.28, 2.65);
+    cyl(g, 0.2, 0.23, 0.04, mat(CHARCOAL, 0.5, 0.5), -2.2, 0.03, 2.65);
+    box(g, 0.3, 0.04, 0.4, mat(0x15803d, 0.8), -2.28, 0.61, 2.6).rotation.y = 0.2;
+    cyl(g, 0.05, 0.042, 0.1, mat(WHITE, 0.5), -2.05, 0.64, 2.78);
+    localCollider(cx, 1, -2.2, 2.65, 0.55, 0.55);
+    /* floor lamp at the sofa's north end, clear of assistant seat */
+    cyl(g, 0.19, 0.22, 0.04, mat(CHARCOAL, 0.5, 0.5), 2.35, 0.03, 2.95);
+    cyl(g, 0.025, 0.025, 1.5, mat(STEEL, 0.4, 0.6), 2.35, 0.79, 2.95);
+    cyl(g, 0.16, 0.24, 0.34, mat(0xf5e6c8, 0.85), 2.35, 1.68, 2.95);
+    sph(g, 0.07, new THREE.MeshLambertMaterial({ color: 0xfff2cc,
+      emissive: 0xffe9a8, emissiveIntensity: 1.5 }), 2.35, 1.6, 2.95);
+    localCollider(cx, 1, 2.35, 2.95, 0.42, 0.42);
+    /* sofa side table at the sofa's south end (world centre
+       13.38,7.02; audited ownerSofaSideTable rect): book + cup,
+       clear of sofa, coffee counter, walkway and window swing */
+    (function sofaSideTable() {
+      var st = new THREE.Group(); st.position.set(4.12, 0, -0.02); g.add(st);
+      rbox(st, 0.56, 0.05, 0.38, 0.015, mat(OAK, 0.5), 0, 0.56, 0);
+      rbox(st, 0.48, 0.04, 0.3, 0.01, mat(OAK_DARK, 0.6), 0, 0.16, 0);
+      [[-0.23, -0.14], [0.23, -0.14], [-0.23, 0.14], [0.23, 0.14]]
+        .forEach(function (leg) {
+          box(st, 0.05, 0.54, 0.05, mat(CHARCOAL, 0.5, 0.5), leg[0], 0.27, leg[1]);
+        });
+      box(st, 0.3, 0.04, 0.22, mat(0x1d4ed8, 0.8), 0.05, 0.61, 0).rotation.y = 0.12;
+      cyl(st, 0.045, 0.038, 0.09, mat(WHITE, 0.45), -0.16, 0.63, 0.08);
+      localCollider(cx, 1, 4.12, -0.02, 0.6, 0.42);
+    })();
+    /* beverage counter + coffee machine beside the sofa side table
+       on the west wall (world centre 13.38,8.02; audited
+       ownerCoffeeCounter rect). Local -x is the east/front face.
+       Everything sits within the counter footprint: clear of sofa,
+       side table, walkway, door swing/entry, CCTV corner and the
+       outward south-window swing. Static geometry only, no new
+       textures/canvases, so no added flicker/crash load. */
+    (function coffeeMachineCounter() {
+      var cc = new THREE.Group(); cc.position.set(4.12, 0, -1.02); g.add(cc);
+      var cabM = mat(0x2b3442, 0.65), steelM = mat(STEEL, 0.35, 0.7),
+        darkM = mat(0x14171c, 0.5), goldM = mat(0xb8860b, 0.45, 0.6);
+      /* cabinet with plinth, stone top, two doors + drawer line */
+      box(cc, 0.56, 0.1, 1.4, darkM, 0.02, 0.05, 0);
+      rbox(cc, 0.62, 0.8, 1.5, 0.03, cabM, 0, 0.5, 0);
+      rbox(cc, 0.68, 0.05, 1.56, 0.015, mat(0xe8e2d4, 0.45), -0.01, 0.925, 0);
+      [-0.38, 0.38].forEach(function (dz) {
+        box(cc, 0.03, 0.58, 0.64, mat(0x354153, 0.6), -0.32, 0.42, dz);
+        cyl(cc, 0.014, 0.014, 0.3, goldM, -0.35, 0.66, dz).rotation.x = Math.PI / 2;
+      });
+      box(cc, 0.03, 0.14, 1.4, mat(0x354153, 0.6), -0.32, 0.8, 0);
+      cyl(cc, 0.014, 0.014, 0.5, goldM, -0.35, 0.8, 0).rotation.x = Math.PI / 2;
+      /* espresso machine (north end of the counter, front facing east) */
+      var cm = new THREE.Group(); cm.position.set(0.06, 0.95, 0.38); cc.add(cm);
+      rbox(cm, 0.42, 0.46, 0.56, 0.04, steelM, 0, 0.25, 0); /* body */
+      rbox(cm, 0.44, 0.05, 0.58, 0.015, darkM, 0, 0.505, 0); /* cup warmer */
+      rbox(cm, 0.1, 0.3, 0.48, 0.02, darkM, 0.18, 0.28, 0); /* water tank */
+      box(cm, 0.06, 0.1, 0.5, darkM, -0.22, 0.4, 0); /* front panel */
+      [-0.16, -0.05, 0.06].forEach(function (bz) {
+        sph(cm, 0.02, goldM, -0.26, 0.43, bz); /* brew buttons */
+      });
+      sph(cm, 0.02, new THREE.MeshLambertMaterial({ color: 0x2ee06f,
+        emissive: 0x2ee06f, emissiveIntensity: 1.2 }), -0.26, 0.43, 0.17);
+      rbox(cm, 0.14, 0.09, 0.2, 0.02, darkM, -0.2, 0.27, 0); /* brew head */
+      cyl(cm, 0.045, 0.045, 0.05, steelM, -0.22, 0.2, 0); /* portafilter basket */
+      cyl(cm, 0.016, 0.016, 0.24, darkM, -0.22, 0.2, 0.16).rotation.x = Math.PI / 2;
+      cyl(cm, 0.012, 0.012, 0.07, steelM, -0.24, 0.14, -0.04); /* spouts */
+      cyl(cm, 0.012, 0.012, 0.07, steelM, -0.24, 0.14, 0.04);
+      rbox(cm, 0.3, 0.03, 0.46, 0.01, darkM, -0.14, 0.015, 0); /* drip tray */
+      for (var gi = -2; gi <= 2; gi++)
+        box(cm, 0.24, 0.012, 0.03, steelM, -0.14, 0.036, gi * 0.08);
+      cyl(cm, 0.05, 0.04, 0.09, mat(WHITE, 0.45), -0.24, 0.085, 0); /* cup under spouts */
+      cyl(cm, 0.042, 0.042, 0.012, mat(0x4a2c14, 0.6), -0.24, 0.125, 0);
+      var wand = cyl(cm, 0.011, 0.011, 0.3, steelM, -0.18, 0.16, -0.3);
+      wand.rotation.z = 0.5; wand.rotation.x = 0.25; /* steam wand */
+      cyl(cm, 0.035, 0.03, 0.1, steelM, -0.24, 0.08, -0.34); /* milk jug */
+      /* cups + saucers, beans and sugar jars (south end of counter) */
+      [[-0.12, -0.28], [-0.12, -0.52], [0.12, -0.4]].forEach(function (cp) {
+        cyl(cc, 0.075, 0.075, 0.014, mat(WHITE, 0.45), cp[0], 0.958, cp[1]);
+        cyl(cc, 0.052, 0.042, 0.09, mat(WHITE, 0.45), cp[0], 1.01, cp[1]);
+      });
+      cyl(cc, 0.052, 0.042, 0.09, mat(0xf5b93f, 0.5), -0.12, 1.1, -0.28); /* stacked cup */
+      cyl(cc, 0.07, 0.07, 0.2, mat(0x6b4423, 0.55), 0.16, 1.05, -0.62); /* beans jar */
+      cyl(cc, 0.075, 0.075, 0.03, goldM, 0.16, 1.165, -0.62);
+      cyl(cc, 0.055, 0.055, 0.14, mat(WHITE, 0.5), 0.16, 1.02, -0.18); /* sugar jar */
+      cyl(cc, 0.06, 0.06, 0.025, goldM, 0.16, 1.1, -0.18);
+      localCollider(cx, 1, 4.12, -1.02, 0.66, 1.5);
+    })();
+    /* wall art above the sofa (west wall) + pendant lights over the
+       coffee table and massage chair: premium, no floor footprint */
+    box(g, 0.06, 1.15, 1.9, mat(TRIM, 0.5, 0.3), 4.42, 2.25, 1.5);
+    plane(g, 1.74, 0.99, mat(0x27324a, 0.9), 4.38, 2.25, 1.5, -Math.PI / 2);
+    plane(g, 0.7, 0.7, mat(0xf5b93f, 0.85), 4.37, 2.25, 1.15, -Math.PI / 2);
+    plane(g, 0.45, 0.45, mat(0x9fc8e0, 0.85), 4.37, 2.18, 1.95, -Math.PI / 2);
+    [2.5, -2.2].forEach(function (px) {
+      cyl(g, 0.015, 0.015, 0.42, mat(CHARCOAL, 0.5, 0.5), px, 3.14, 1.5);
+      cyl(g, 0.09, 0.24, 0.26, mat(0xb8860b, 0.45, 0.6), px, 2.82, 1.5);
+      sph(g, 0.06, new THREE.MeshLambertMaterial({ color: 0xfff2cc,
+        emissive: 0xffe9a8, emissiveIntensity: 1.6 }), px, 2.72, 1.5);
+    });
     plant(g, 3.9, -4.45, 1.15); localCollider(cx, 1, 3.9, -4.45, 0.6, 0.6); /* swapped to vacated corner */
     /* assistant-desk flower pot at the owner's left-hand corner
        (east side; mirrored from the wrong side), standard
        corner offset from both walls: world (21.4, 11.45) */
     plant(g, -3.9, -4.45, 0.9); localCollider(cx, 1, -3.9, -4.45, 0.55, 0.55);
     plant(g, -2.7, 4.3, 0.8); localCollider(cx, 1, -2.7, 4.3, 0.5, 0.5);
-    plane(scene, 2.9, 0.74, signPlane(OWNER_OFFICE_LABEL, OWNER.title + ' \u00b7 Permissions', '#8a6508', 2.9, 0.74), cx, 2.86, 1.86, Math.PI);
-    box(scene, 3.02, 0.86, 0.06, mat(TRIM, 0.5, 0.3), cx, 2.86, 1.9);
+    mainBanner(plane(scene, 2.9, 0.74, signPlane(OWNER_OFFICE_LABEL, OWNER.title + ' \u00b7 Permissions', '#8a6508', 2.9, 0.74), cx, 2.86, 1.86, Math.PI));
+    mainBanner(box(scene, 3.02, 0.86, 0.06, mat(TRIM, 0.5, 0.3), cx, 2.86, 1.9));
     /* BIG SCREEN: live camera grid of every room + Credits board.
        One panel, mounted FLAT and vertical on the west wall, level and
        centred, clear of the media console below and the shelf beside it. */
@@ -1865,7 +2255,6 @@ export function startOffice(CFG) {
     /* west wall sign */
     var signTex = canvasTex(1100, 520, function (ctx, w, h) {
       ctx.fillStyle = '#141a24'; ctx.fillRect(0, 0, w, h);
-      ctx.fillStyle = '#f5b93f'; ctx.fillRect(0, h - 18, w, 18);
       ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center';
       ctx.font = '800 118px Arial'; ctx.fillText((CFG.company || 'AGENT OFFICE').toUpperCase().slice(0, 18), w / 2, 215);
       ctx.fillStyle = '#2ee06f'; ctx.beginPath(); ctx.arc(w / 2 - 215, 322, 15, 0, 7); ctx.fill();
@@ -1876,7 +2265,7 @@ export function startOffice(CFG) {
       ctx.textAlign = 'left';
     });
     box(g, 0.09, 1.45, 2.95, mat(TRIM, 0.5, 0.3), -21.86, 2.05, 2.6);
-    plane(g, 2.8, 1.32, texMat(signTex, true), -21.8, 2.05, 2.6, Math.PI / 2);
+    mainBanner(plane(g, 2.8, 1.32, texMat(signTex, true), -21.8, 2.05, 2.6, Math.PI / 2));
     /* reception desk (north side, facing south-east) */
     var rd = new THREE.Group(); rd.position.set(-19.75, 0, 2.6); /* shifted back from entrance for entry room */ rd.rotation.y = Math.PI / 2; g.add(rd);
     rbox(rd, 2.6, 1.08, 0.95, 0.06, mat(0x2b3242, 0.7), 0, 0.54, 0);
@@ -1902,7 +2291,7 @@ export function startOffice(CFG) {
         sub: 'Reception', accent: '#c2185b', accentHex: 0xc2185b,
         state: 'working', bubble: 'Reception', task: 'Greeting guests', startMin: 0,
         last: '', side: -1, cx: RECEPTIONIST.x,
-        fixedWorld: { x: RECEPTIONIST.x, z: RECEPTIONIST.z },
+        parentTransform: { x: RECEPTIONIST.x, z: RECEPTIONIST.z, yaw: Math.PI / 2 },
         greeting: 'Welcome to ' + CFG.company + '! I\u2019m ' + RECEPTIONIST_CFG.name +
           ' at reception. How may I help you?',
         shirt: 0x27324a, skin: 0xe8b48f, hair: 0x3a2418, hairStyle: 'bun',
@@ -1964,8 +2353,8 @@ export function startOffice(CFG) {
       animatedDoor('meeting', 22.4, 0.5, 1.0, -1.6, OAK,
         { baseRy: -Math.PI / 2, cx: 22.4, cz: 0, trigger: 1.5 });
       /* name board outside in the hallway, beside the door */
-      plane(scene, 1.9, 0.48, signPlane('Meeting Room', 'Reviews \u00b7 Decisions', '#51606f', 1.9, 0.48),
-        22.32, 2.0, -1.35, -Math.PI / 2);
+      mainBanner(plane(scene, 1.9, 0.48, signPlane('Meeting Room', 'Reviews \u00b7 Decisions', '#51606f', 1.9, 0.48),
+        22.32, 2.0, -1.35, -Math.PI / 2));
       /* accent panel + whiteboard on north wall west end */
       box(g, 1.7, 3.4, 0.06, mat(0x51606f, 0.92), 23.35, 1.7, -2.08).userData.wallKind = 'back';
       var wbTex = canvasTex(760, 520, function (ctx, w, h) {
@@ -2197,7 +2586,7 @@ export function startOffice(CFG) {
     plant(g, -3.5, 3.4, 1.0); addCollider(-21.5, -4.6, 0.6, 0.6);
     cameraUnit(g, 3.5, 2.85, 3.5, Math.atan2(-3.5, -7), 'CAM \u00b7 Canteen');
     roomTopSign(g, 'Canteen', 'Vending machine', '#e0a458', -2.7, 2.55, 3.1, null, 5.6);
-    plane(scene, 2.2, 0.56, signPlane('Canteen', 'Tea \u00b7 Snacks', '#c2703d', 2.2, 0.56), -15.55, 2.62, -3.86, 0);
+    mainBanner(plane(scene, 2.2, 0.56, signPlane('Canteen', 'Tea \u00b7 Snacks', '#c2703d', 2.2, 0.56), -15.55, 2.62, -3.86, 0));
   })();
 
   /* ================= Research room ================= */
@@ -2287,7 +2676,7 @@ export function startOffice(CFG) {
     plant(g, 3.4, 3.45, 1.05); addCollider(-21.4, 4.55, 0.6, 0.6);
     cameraUnit(g, 3.5, 2.85, 3.5, Math.atan2(-3.5, -7), 'CAM \u00b7 Research');
     roomTopSign(g, 'Research Room', 'Whiteboard \u00b7 Books', '#2a7f8f', -2.7, 2.55, 3.1, null, 5.6);
-    plane(scene, 2.4, 0.56, signPlane('Research Room', 'Ideas \u00b7 Tests \u00b7 Proof', '#2a7f8f', 2.4, 0.56), -18, 2.62, 3.86, Math.PI);
+    mainBanner(plane(scene, 2.4, 0.56, signPlane('Research Room', 'Ideas \u00b7 Tests \u00b7 Proof', '#2a7f8f', 2.4, 0.56), -18, 2.62, 3.86, Math.PI));
   })();
 
   /* ===== Smart scaling: play area + second floor + staircase =====
@@ -2510,8 +2899,8 @@ export function startOffice(CFG) {
     });
     box(g, 2.2, 0.14, 4.6, mat(0x2b3442, 0.5, 0.4), r.minX - 1.1, 2.95, 0);
     box(g, 2.2, 0.07, 4.6, mat(0xf5b93f, 0.5, 0.4), r.minX - 1.1, 2.85, 0);
-    plane(g, 3.4, 0.8, signPlane('Annex Building ' + (bi + 1), 'Agent offices only',
-      '#0e7c86', 3.4, 0.8), r.minX - 0.16, 2.9, 0, -Math.PI / 2);
+    mainBanner(plane(g, 3.4, 0.8, signPlane('Annex Building ' + (bi + 1), 'Agent offices only',
+      '#0e7c86', 3.4, 0.8), r.minX - 0.16, 2.9, 0, -Math.PI / 2));
     roomTopSign(g, 'Annex Building ' + (bi + 1), 'Agent offices only', '#0e7c86',
       cx0, 3.1, 0, null, 6);
     /* lobby: desk, sofa, plant, camera */
@@ -2782,7 +3171,6 @@ export function startOffice(CFG) {
     /* HQ sign: freestanding by the path + on the west wall */
     var hqTex = canvasTex(760, 300, function (ctx, w, h) {
       ctx.fillStyle = '#141a24'; ctx.fillRect(0, 0, w, h);
-      ctx.fillStyle = '#f5b93f'; ctx.fillRect(0, h - 16, w, 16);
       ctx.fillStyle = '#ffffff'; ctx.font = '800 118px Arial'; ctx.textAlign = 'center';
       ctx.fillText((CFG.company || 'Clan HQ').slice(0, 22), w / 2, 150);
       ctx.fillStyle = '#c9d5e5'; ctx.font = '600 44px Arial';
@@ -2791,7 +3179,7 @@ export function startOffice(CFG) {
     [-1.15, 1.15].forEach(function (dz) { cyl(scene, 0.06, 0.06, 1.5, mat(CHARCOAL, 0.5, 0.5), -24.6, 0.55, 3.6 + dz); });
     box(scene, 0.12, 1.15, 2.9, mat(TRIM, 0.5), -24.6, 1.75, 3.6);
     plane(scene, 2.75, 1.05, texMat(hqTex, true), -24.68, 1.75, 3.6, -Math.PI / 2);
-    plane(scene, 3.4, 1.3, texMat(hqTex, true), -22.16, 2.9, 0, -Math.PI / 2);
+    mainBanner(plane(scene, 3.4, 1.3, texMat(hqTex, true), -22.16, 2.9, 0, -Math.PI / 2));
     /* staff parking: LEFT row north of meeting room + RIGHT row
        south of meeting room, mirrored + street edge south */
     var parkTex = canvasTex(512, 1024, function (ctx, w, h) {
@@ -3199,7 +3587,6 @@ export function startOffice(CFG) {
   (function lobbyPartition() {
     var tex = canvasTex(1024, 180, function (ctx, w, h) {
       ctx.fillStyle = '#141a24'; ctx.fillRect(0, 0, w, h);
-      ctx.fillStyle = '#f5b93f'; ctx.fillRect(0, h - 10, w, 10);
       ctx.fillStyle = '#ffffff'; ctx.font = '800 84px Arial'; ctx.textAlign = 'center';
       ctx.fillText('AGENT OFFICE', w / 2, 112); ctx.textAlign = 'left';
     });
@@ -3476,7 +3863,13 @@ export function startOffice(CFG) {
   function pickAgent(cx, cy) {
     var ndc = new THREE.Vector2((cx / window.innerWidth) * 2 - 1, -(cy / window.innerHeight) * 2 + 1);
     raycaster.setFromCamera(ndc, camera);
-    var hits = raycaster.intersectObjects(clickTargets, false).filter(function (h) { return isShown(h.object); });
+    var hits = raycaster.intersectObjects(clickTargets.concat(windowHitTargets), false).filter(function (h) { return isShown(h.object); });
+    if (hits.length && hits[0].object.userData.coffeeMachine) {
+      startCoffeeService('tap'); return;
+    }
+    if (hits.length && hits[0].object.userData.windowName) {
+      toggleOwnerWindow(hits[0].object.userData.windowName); return;
+    }
     if (hits.length && hits[0].object.userData.cameraGrid) { openCameraGrid(); return; }
     if (hits.length && hits[0].object.userData.agentId) {
       var tappedId = hits[0].object.userData.agentId;
@@ -3754,7 +4147,8 @@ export function startOffice(CFG) {
     document.getElementById('talkReply').textContent = an.greeting;
     talkPanel.classList.add('open');
     detail.classList.remove('open');
-    lifeBubble(an, an.greeting, BUBBLE_RULES.showSec, 'talk');
+    lifeBubble(an, an.greeting, an.agent.id === 'owner'
+      ? OWNER_BUBBLE_LAYOUT.talkShowSec : BUBBLE_RULES.showSec, 'talk');
   }
   function closeTalk() { talkPanel.classList.remove('open'); currentTalk = null; }
   document.getElementById('talkClose').addEventListener('click', closeTalk);
@@ -3835,15 +4229,15 @@ export function startOffice(CFG) {
     if (!an || !text) return false;
     var now = performance.now() / 1000;
     var directed = event === 'talk' || event === 'review' || event === 'tour' ||
-      event === 'permission';
+      event === 'permission' || event === 'coffee';
     if (!bubbleGate.trigger(an.agent.id, event, now, {
       audience: directed || audienceFor(an, opts && opts.allowAgents),
       duration: seconds || BUBBLE_RULES.showSec,
       cooldown: event === 'activity-change' || event === 'arrival'
         ? BUBBLE_RULES.eventCooldownSec : BUBBLE_RULES.cooldownSec,
       force: directed })) return false;
-    an.lifeBubble = { text: text, kind: kind || 'speech', event: event,
-      until: now + (seconds || BUBBLE_RULES.showSec) };
+    an.lifeBubble = { text: cleanBubbleText(text), kind: kind || 'speech', event: event,
+      startedAt: now, until: now + (seconds || BUBBLE_RULES.showSec) };
     return true;
   }
   /* Top-view task/activity sprite: same gate, same audience rule.
@@ -3861,10 +4255,75 @@ export function startOffice(CFG) {
     an.bubble.userData.eventBubbleUntil = now + (seconds || 6);
     return true;
   }
+  /* Owner-cabin bubble clearance: while the owner is in the desk
+     zone, label/speech/top sprites use the audited west-offset
+     layout (OWNER_BUBBLE_LAYOUT) so their whole rectangle ends
+     before the full-wall paintings begin. Away from the cabin
+     (director tour) the normal centred layout returns. World
+     dimensions are converted through the agent-group scale and
+     yaw, so Top/Walk sizes are the audited world sizes. CCTV
+     renderCameraView hides every label/bubble sprite. */
+  function ownerInDeskZone(an) {
+    if (!an || an.agent.id !== 'owner') return false;
+    var wp = agentWorldPos(an);
+    return wp.x >= 15.5 && wp.x <= 19.5 && wp.z >= 8 && wp.z <= 11.5;
+  }
+  function placeCabinSprite(an, sp, kind) {
+    if (!sp) return;
+    var layout = ownerBubbleLayout(kind, topBlend);
+    var wp = agentWorldPos(an);
+    var s = an.group.scale.x || 1;
+    var yaw = an.yawWorld == null
+      ? (an.agent.parentTransform ? an.agent.parentTransform.yaw
+        : an.agent.side < 0 ? 0 : Math.PI) : an.yawWorld;
+    var dx = layout.centreX - wp.x, dz = 0;
+    sp.position.set((dx * Math.cos(yaw) - dz * Math.sin(yaw)) / s,
+      layout.y / s, (dx * Math.sin(yaw) + dz * Math.cos(yaw)) / s);
+    sp.scale.set(layout.w / s, layout.h / s, 1);
+    return layout;
+  }
+  function layoutOwnerBubbles(an) {
+    if (!an || an.agent.id !== 'owner') return;
+    if (!ownerInDeskZone(an)) {
+      an.label.position.x = 0; an.label.position.z = 0;
+      if (an.speechBubble) {
+        an.speechBubble.position.x = 0; an.speechBubble.position.z = 0;
+      }
+      if (an.bubble) { an.bubble.position.x = 0; an.bubble.position.z = 0; }
+      return;
+    }
+    var labelLayout = placeCabinSprite(an, an.label, 'label');
+    /* Dim the name label while a speech bubble is up so the two
+       never stack into one opaque block beside the gallery. */
+    var speechUp = !!(an.speechBubble && an.speechBubble.visible &&
+      an.speechBubble.material.opacity > 0.02);
+    var zoomFade = topBlend > 0.04 && topCam.dist < 9
+      ? Math.max(0, (topCam.dist - 4.2) / 4.8) : 1;
+    an.label.material.opacity = zoomFade * labelLayout.opacity *
+      (speechUp ? 0.3 : 1);
+    if (topBlend < 0.5) an.label.visible = true;
+    placeCabinSprite(an, an.speechBubble, 'speech');
+    placeCabinSprite(an, an.bubble, 'top');
+  }
+  function layoutPermissionBubble(an) {
+    /* Permission bubble waiting at the owner desk: same west-offset
+       clearance layout, fixed centre clear of the paintings
+       whichever queue spot the agent stands on. */
+    var wp = agentWorldPos(an);
+    if (!(wp.z >= 7.5 && wp.x >= 13 && wp.x <= 22)) return false;
+    placeCabinSprite(an, an.permBubble, 'permission');
+    return true;
+  }
   function setSpeech(an, text, kind) {
+    text = cleanBubbleText(text); /* never render a literal unicode escape */
     if (!an.speechBubble) return;
-    if (an.speechLine === text && an.speechKind === kind) return;
+    /* Owner cabin bubble sits west of the paintings, so its tail
+       points from the bubble's lower-right toward the owner. */
+    var tailRight = ownerInDeskZone(an);
+    if (an.speechLine === text && an.speechKind === kind &&
+        an.speechTailRight === tailRight) return;
     an.speechLine = text; an.speechKind = kind;
+    an.speechTailRight = tailRight;
     var ctx = an.speechCanvas.getContext('2d'), w = 720, h = 270;
     ctx.setTransform(0.75, 0, 0, 0.75, 0, 0);
     ctx.clearRect(0, 0, w, h);
@@ -3877,24 +4336,35 @@ export function startOffice(CFG) {
     ctx.strokeStyle = think ? '#7fb6dd' : an.agent.accent; ctx.lineWidth = 7; ctx.stroke();
     ctx.fillStyle = think ? 'rgba(235,245,255,0.97)' : 'rgba(255,255,255,0.97)';
     if (think) {
-      ctx.beginPath(); ctx.arc(w / 2 - 26, h - 34, 17, 0, 7); ctx.fill();
+      var tx = tailRight ? w - 92 : w / 2 - 26;
+      ctx.beginPath(); ctx.arc(tx, h - 34, 17, 0, 7); ctx.fill();
       ctx.strokeStyle = '#7fb6dd'; ctx.lineWidth = 5; ctx.stroke();
-      ctx.beginPath(); ctx.arc(w / 2 - 6, h - 12, 10, 0, 7); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.arc(tx + 20, h - 12, 10, 0, 7); ctx.fill(); ctx.stroke();
+    } else if (tailRight) {
+      ctx.beginPath(); ctx.moveTo(w - 150, h - 52); ctx.lineTo(w - 70, h - 52);
+      ctx.lineTo(w - 28, h - 8); ctx.closePath(); ctx.fill();
     } else {
       ctx.beginPath(); ctx.moveTo(w / 2 - 30, h - 52); ctx.lineTo(w / 2 + 30, h - 52);
       ctx.lineTo(w / 2, h - 8); ctx.closePath(); ctx.fill();
     }
     ctx.fillStyle = think ? '#33506b' : '#17202c';
     ctx.font = (think ? 'italic 600 ' : '600 ') + '41px Arial';
-    wrapText(ctx, (think ? '\u{1F4AD} ' : '') + text, 40, 72, w - 80, 52, 3);
+    wrapText(ctx, text, 40, 72, w - 80, 52, 3);
     an.speechTex.needsUpdate = true;
   }
   function showSpeech(an, text, kind, opacity) {
     setSpeech(an, text, kind);
     var top = viewMode === 'top';
-    an.speechBubble.scale.set(top ? 4.4 : 2.6, top ? 1.65 : 0.98, 1);
+    var op = opacity == null ? 1 : opacity;
+    if (ownerInDeskZone(an)) {
+      var layout = placeCabinSprite(an, an.speechBubble, 'speech');
+      op = Math.min(op, layout.opacity);
+    } else {
+      an.speechBubble.position.x = 0; an.speechBubble.position.z = 0;
+      an.speechBubble.scale.set(top ? 4.4 : 2.6, top ? 1.65 : 0.98, 1);
+    }
     an.speechBubble.visible = true;
-    an.speechBubble.material.opacity = opacity == null ? 1 : opacity;
+    an.speechBubble.material.opacity = op;
   }
   function hideSpeech(an) {
     if (an.speechBubble) { an.speechBubble.visible = false; an.speechBubble.material.opacity = 0; }
@@ -3911,7 +4381,8 @@ export function startOffice(CFG) {
   function greetReceptionist(t, force) {
     if (t == null) t = receptionState.lastT;
     var an = receptionAnim();
-    if (!an || (!force && t < receptionState.cooldownUntil)) return false;
+    if (!an || an.coffeeService ||
+        (!force && t < receptionState.cooldownUntil)) return false;
     var lines = receptionGreetings(CFG.company, OWNER.name, OWNER.title,
       new Date().getHours());
     var text = lines[receptionState.greetIdx % lines.length];
@@ -3929,6 +4400,11 @@ export function startOffice(CFG) {
     receptionState.lastT = t;
     var an = receptionAnim();
     if (!an) return;
+    if (an.coffeeService) { /* away making coffee: no greeting/sit override */
+      receptionState.playerWasNear = false;
+      receptionState.agentWasNear = false;
+      return;
+    }
     /* greet only when someone newly comes to her: the walk-view player
        entering reception range, or another agent arriving at her desk.
        Standing nearby / passing in Top View does not retrigger her. */
@@ -3963,7 +4439,8 @@ export function startOffice(CFG) {
          greeting (tour start event) renders while its timer runs */
       animatedAgents.forEach(function (an) {
         if (an.agent.id === 'reception' && an.lifeBubble && nowS < an.lifeBubble.until)
-          showSpeech(an, an.lifeBubble.text, 'speech', 1);
+          showSpeech(an, an.lifeBubble.text, 'speech',
+            bubbleFadeOpacity(an.lifeBubble.startedAt, an.lifeBubble.until, nowS, 1));
         else if (an.agent.id === 'reception' && an.lifeBubble) {
           an.lifeBubble = null; hideSpeech(an);
         }
@@ -3988,7 +4465,9 @@ export function startOffice(CFG) {
         var isNear = an === nearest;
         if (edgeEntered(an.wasNearPlayer, isNear)) {
           var line = speechLines(an.agent, an.activity)[0];
-          if (line) eventBubble(an, line.text, line.kind, 'proximity');
+          if (line) eventBubble(an, line.text, line.kind, 'proximity',
+            an.agent.id === 'owner' ? OWNER_BUBBLE_LAYOUT.proximityShowSec
+              : BUBBLE_RULES.showSec);
           if (an.mode === 'seated') an.greetUntil = t + 3.8; /* wave */
         }
         an.wasNearPlayer = isNear;
@@ -4019,7 +4498,8 @@ export function startOffice(CFG) {
         an.lifeBubble = null; hideSpeech(an); return;
       }
       if (an.lifeBubble && nowS < an.lifeBubble.until) {
-        showSpeech(an, an.lifeBubble.text, an.lifeBubble.kind || 'speech', 1);
+        showSpeech(an, an.lifeBubble.text, an.lifeBubble.kind || 'speech',
+          bubbleFadeOpacity(an.lifeBubble.startedAt, an.lifeBubble.until, nowS, 1));
       } else if (an.lifeBubble) { an.lifeBubble = null; hideSpeech(an); }
     });
   }
@@ -4318,12 +4798,18 @@ export function startOffice(CFG) {
       var height = Math.max(0.1, box3.max.y - box3.min.y);
       /* Only OFFICE walls/panels cut down to top-view height; headers
          wholly above the cut line hide instead of floating. */
-      if (o.userData.wallKind && localMax > TOP_WALL_HEIGHT + 0.05 && localMin < 2.35) {
+      /* Cut any wall mesh that STARTS below the cut line (incl. door
+         lintels y2.42-3.40, previously hidden, leaving an empty
+         see-through strip above every door/banner) down to exactly
+         TOP_WALL_HEIGHT so the band packs shut. Meshes wholly above
+         the cut (window headers y2.80+, facade bands) still hide;
+         the window frame header packs that strip (see realWindow). */
+      if (o.userData.wallKind && localMax > TOP_WALL_HEIGHT + 0.05 && localMin < TOP_WALL_HEIGHT) {
         topWallMeshes.push({ o: o, origY: o.position.y,
           baseY: o.position.y - height / 2,
           floor: Math.round(floorBase / SCALING_STD.floorHeightM) + 1,
           low: Math.max(0.03, (TOP_WALL_HEIGHT - localMin) / height) });
-      } else if (localMax > 3.0 || (o.userData.wallKind && localMin >= 2.35 && localMax > TOP_WALL_HEIGHT)) {
+      } else if (localMax > 3.0 || (o.userData.wallKind && localMin >= TOP_WALL_HEIGHT && localMax > TOP_WALL_HEIGHT)) {
         /* ceiling / parapet / headers above the cut wall line */
         topHideMeshes.push({ o: o, vis: o.visible });
       }
@@ -4336,16 +4822,30 @@ export function startOffice(CFG) {
     var labelFade = topCam.dist < 9 ? Math.max(0, (topCam.dist - 4.2) / 4.8) : 1;
     topOnlySprites.forEach(function (sp) {
       if (!sp.userData.baseScale) sp.userData.baseScale = { x: sp.scale.x, y: sp.scale.y };
-      sp.scale.set(sp.userData.baseScale.x * f, sp.userData.baseScale.y * f, 1);
+      var ownerTopBubble = sp.userData.agentId === 'owner' &&
+        sp.userData.messageBubble;
+      if (!ownerTopBubble)
+        sp.scale.set(sp.userData.baseScale.x * f, sp.userData.baseScale.y * f, 1);
       var distOk = !sp.userData.showBelowDist || topCam.dist < sp.userData.showBelowDist;
       var eventOk = sp.userData.eventBubbleUntil == null ||
         performance.now() / 1000 < sp.userData.eventBubbleUntil;
-      sp.material.opacity = topBlend * signFade;
+      sp.material.opacity = topBlend * signFade *
+        (ownerTopBubble ? OWNER_BUBBLE_LAYOUT.top.top.opacity : 1);
       sp.visible = topBlend > 0.04 && signFade > 0.02 && distOk && eventOk;
     });
     animatedAgents.forEach(function (an) {
-      an.label.scale.set((1.85 + topBlend * 3.9) * f, (0.435 + topBlend * 0.915) * f, 1);
-      an.label.material.opacity = labelFade;
+      if (ownerInDeskZone(an)) {
+        /* Audited west-offset label: never grows with zoom over
+           the paintings, and dims while speech is showing. */
+        var layout = placeCabinSprite(an, an.label, 'label');
+        var speechUp = !!(an.speechBubble && an.speechBubble.visible &&
+          an.speechBubble.material.opacity > 0.02);
+        an.label.material.opacity = labelFade * layout.opacity *
+          (speechUp ? 0.3 : 1);
+      } else {
+        an.label.scale.set((1.85 + topBlend * 3.9) * f, (0.435 + topBlend * 0.915) * f, 1);
+        an.label.material.opacity = labelFade;
+      }
       an.label.visible = labelFade > 0.02 &&
         (topBlend < 0.5 || topCam.dist < 38 || an.agent.id === 'assistant');
     });
@@ -4386,6 +4886,7 @@ export function startOffice(CFG) {
       if (an.chair) an.chair.scale.setScalar(1 + b * 0.22);
       an.label.scale.set(1.85 + b * 3.9, 0.435 + b * 0.915, 1);
     });
+    animatedAgents.forEach(layoutOwnerBubbles);
     topScaleObjects.forEach(function (o) { o.scale.setScalar(1 + b * 0.45); });
     animatedDoors.forEach(function (d) {
       var dFloor = Math.round((d.y || 0) / SCALING_STD.floorHeightM) + 1;
@@ -4409,22 +4910,34 @@ export function startOffice(CFG) {
   function agentWorldPos(an) {
     var a = an.agent;
     var y = (an.baseY || 0) + an.group.position.y;
-    if (a.fixedWorld) return { x: a.fixedWorld.x, z: a.fixedWorld.z, y: y };
     var lx = an.group.position.x, lz = an.group.position.z;
+    if (a.parentTransform) { /* receptionist: rotated lobby group */
+      var pt = a.parentTransform, c = Math.cos(pt.yaw), sn = Math.sin(pt.yaw);
+      return { x: pt.x + lx * c + lz * sn, z: pt.z - lx * sn + lz * c, y: y };
+    }
     return a.side < 0 ? { x: a.cx + lx, z: -7 + lz, y: y } : { x: a.cx - lx, z: 7 - lz, y: y };
   }
   function setAgentWorld(an, wx, wz, wy) {
     var a = an.agent;
-    if (a.side < 0) { an.group.position.x = wx - a.cx; an.group.position.z = wz + 7; }
+    if (a.parentTransform) {
+      var pt = a.parentTransform, dx = wx - pt.x, dz = wz - pt.z;
+      var c = Math.cos(pt.yaw), sn = Math.sin(pt.yaw);
+      an.group.position.x = dx * c - dz * sn;
+      an.group.position.z = dx * sn + dz * c;
+    }
+    else if (a.side < 0) { an.group.position.x = wx - a.cx; an.group.position.z = wz + 7; }
     else { an.group.position.x = a.cx - wx; an.group.position.z = 7 - wz; }
     if (wy != null) an.group.position.y = wy - (an.baseY || 0);
   }
   function setAgentYawWorld(an, yaw) {
     an.yawWorld = yaw;
-    an.group.rotation.y = yaw - (an.agent.side > 0 ? Math.PI : 0);
+    an.group.rotation.y = yaw - (an.agent.parentTransform
+      ? an.agent.parentTransform.yaw : an.agent.side > 0 ? Math.PI : 0);
   }
   function turnAgentToward(an, targetYaw, dt) {
-    var cur = an.yawWorld == null ? (an.agent.side < 0 ? 0 : Math.PI) : an.yawWorld;
+    var cur = an.yawWorld == null
+      ? (an.agent.parentTransform ? an.agent.parentTransform.yaw
+        : an.agent.side < 0 ? 0 : Math.PI) : an.yawWorld;
     var diff = targetYaw - cur;
     while (diff > Math.PI) diff -= Math.PI * 2;
     while (diff < -Math.PI) diff += Math.PI * 2;
@@ -4433,7 +4946,11 @@ export function startOffice(CFG) {
   function homeWorld(a) {
     var an = agentAnimFor(a);
     var lx = an ? an.homeLocal.x : 0, lz = an ? an.homeLocal.z : -3.55;
-    var p = a.side < 0 ? { x: a.cx + lx, z: -7 + lz } : { x: a.cx - lx, z: 7 - lz };
+    var p;
+    if (a.parentTransform) {
+      var pt = a.parentTransform, c = Math.cos(pt.yaw), sn = Math.sin(pt.yaw);
+      p = { x: pt.x + lx * c + lz * sn, z: pt.z - lx * sn + lz * c };
+    } else p = a.side < 0 ? { x: a.cx + lx, z: -7 + lz } : { x: a.cx - lx, z: 7 - lz };
     p.y = a.y || 0;
     return p;
   }
@@ -4554,7 +5071,7 @@ export function startOffice(CFG) {
   function updateAssistant(dt) {
     var an = null;
     animatedAgents.forEach(function (x) { if (x.agent.id === 'assistant') an = x; });
-    if (!an) return;
+    if (!an || an.coffeeService) return; /* coffee service owns the assistant */
     var home = { x: OWNER_OFFICE.cx - an.homeLocal.x, z: 7 - an.homeLocal.z };
     var doorPoint = { x: 16.25, z: 3.55 };
     if (assistantState.mode === 'seated') {
@@ -4678,6 +5195,242 @@ export function startOffice(CFG) {
       if (previewSeq.timer <= 0) nextPreviewLeg();
     }
     lifeTick(dt);
+  }
+  /* ===== Coffee service: assistant / receptionist makes coffee
+     for the owner/director (generic config names). Scheduled,
+     activity (owner back from tour) or tap-the-machine trigger;
+     one at a time via the reserved coffee-brew seat; event bubble
+     only; returns to assistant desk / reception seat. ===== */
+  var coffeeScheduler = createCoffeeScheduler();
+  var coffeeService = null, coffeeActivityDue = false;
+  var coffeeProps = null, coffeeCupStayUntil = 0;
+  function coffeeActorAnim(id) {
+    var found = null;
+    animatedAgents.forEach(function (an) { if (an.agent.id === id) found = an; });
+    return found;
+  }
+  function ensureCoffeeProps() {
+    if (coffeeProps) return coffeeProps;
+    var cup = new THREE.Group(); cup.visible = false; scene.add(cup);
+    cyl(cup, 0.085, 0.07, 0.016, mat(WHITE, 0.4), 0, 0.008, 0); /* saucer */
+    cyl(cup, 0.058, 0.045, 0.1, mat(WHITE, 0.4), 0, 0.066, 0);  /* cup */
+    var coffeeTop = cyl(cup, 0.05, 0.05, 0.012, mat(0x4a2c14, 0.55), 0, 0.112, 0);
+    var handle = new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.009, 8, 18),
+      mat(WHITE, 0.4));
+    handle.position.set(0.062, 0.066, 0); cup.add(handle);
+    cup.traverse(function (o) { o.userData.topKeep = true; });
+    var steam = [];
+    for (var i = 0; i < 5; i++) {
+      var puff = new THREE.Mesh(new THREE.SphereGeometry(0.035, 10, 8),
+        new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true,
+          opacity: 0, depthWrite: false }));
+      puff.renderOrder = 6; puff.userData.topKeep = true;
+      puff.visible = false; scene.add(puff); steam.push(puff);
+    }
+    var status = sph(scene, 0.038, new THREE.MeshLambertMaterial({
+      color: 0x2ee06f, emissive: 0x2ee06f, emissiveIntensity: 1.4 }),
+      COFFEE_SERVICE.statusLight.x, COFFEE_SERVICE.statusLight.y,
+      COFFEE_SERVICE.statusLight.z);
+    status.userData.topKeep = true;
+    /* tap target over the machine/counter (invisible, raycastable) */
+    var tap = box(scene, 1.0, 1.7, 1.8, new THREE.MeshBasicMaterial({
+      transparent: true, opacity: 0, depthWrite: false }), 13.38, 1.05, 8.02);
+    tap.userData.coffeeMachine = true; tap.userData.topKeep = true;
+    tap.renderOrder = -1; clickTargets.push(tap);
+    coffeeProps = { cup: cup, coffeeTop: coffeeTop, steam: steam, status: status };
+    return coffeeProps;
+  }
+  function coffeeContext(forcedActor) {
+    var owner = coffeeActorAnim('owner');
+    var asst = coffeeActorAnim('assistant');
+    var rec = coffeeActorAnim('reception');
+    return {
+      busy: !!coffeeService || seatAlloc.freeCount('coffee') < 1,
+      ownerPresent: !!owner && owner.mode === 'seated' && !directorTour,
+      tourActive: !!directorTour,
+      permissionActive: permissionWalks.length > 0,
+      previewActive: !!previewSeq,
+      assistantAvailable: !!asst && asst.mode === 'seated' &&
+        assistantState.mode === 'seated' && !asst.activityWalk &&
+        (!forcedActor || forcedActor === 'assistant'),
+      receptionAvailable: !!rec && rec.mode === 'seated' &&
+        clock.elapsedTime >= receptionState.until &&
+        (!forcedActor || forcedActor === 'reception'),
+    };
+  }
+  function startCoffeeService(trigger, forcedActor) {
+    ensureCoffeeProps();
+    var now = clock.elapsedTime;
+    var actorId = coffeeScheduler.tap(now, coffeeContext(forcedActor));
+    if (!actorId) {
+      if (trigger === 'tap')
+        showToast(coffeeService
+          ? 'Coffee is already being made'
+          : 'Coffee service is busy right now — try again in a moment');
+      return false;
+    }
+    return beginCoffeeService(actorId, trigger);
+  }
+  function beginCoffeeService(actorId, trigger) {
+    ensureCoffeeProps();
+    var an = coffeeActorAnim(actorId);
+    var owner = coffeeActorAnim('owner');
+    if (!an || !owner) return false;
+    var reserved = seatAlloc.reserve(actorId, 'coffee');
+    if (!reserved || reserved.kind !== 'seat') return false;
+    var actorName = actorId === 'assistant' ? ASSISTANT.name : RECEPTIONIST_CFG.name;
+    var ownerPos = agentWorldPos(owner);
+    var plan = coffeeServicePlan({ actorId: actorId, actorName: actorName,
+      ownerName: OWNER.name, ownerAt: ownerPos.x < 15.5 ? 'sofa' : 'desk' });
+    coffeeService = { actorId: actorId, an: an, plan: plan, phase: 'walk-to-counter',
+      timer: 0, trigger: trigger, thanked: false };
+    an.coffeeService = true; an.coffeePose = null; owner.coffeePose = null;
+    coffeeProps.cup.visible = false;
+    eventBubble(an, plan.bubbles.start, 'speech', 'coffee', 4.5);
+    showToast(actorName + ' is making coffee for ' + OWNER.name +
+      (trigger === 'tap' ? '' : ' (' + trigger + ')'));
+    startActivity(an.agent, { activity: 'coffee',
+      label: 'Making coffee for ' + OWNER.name, path: plan.toCounter,
+      standing: true, seatYaw: plan.brewSpot.yaw,
+      onArrive: function () {
+        if (!coffeeService || coffeeService.an !== an) return;
+        coffeeService.phase = 'brew'; coffeeService.timer = 0;
+        an.coffeePose = 'brew';
+        coffeeProps.cup.position.set(COFFEE_SERVICE.cupBrew.x,
+          COFFEE_SERVICE.cupBrew.y, COFFEE_SERVICE.cupBrew.z);
+        coffeeProps.cup.visible = true;
+        eventBubble(an, plan.bubbles.brew, 'speech', 'coffee', 4.5);
+      } });
+    refreshActivityUI();
+    return true;
+  }
+  function finishCoffeeService() {
+    var svc = coffeeService; if (!svc) return;
+    var an = svc.an;
+    an.coffeeService = false; an.coffeePose = null; an.atHome = true;
+    var ownerDone = coffeeActorAnim('owner'); if (ownerDone) ownerDone.coffeePose = null;
+    an.activity = svc.actorId === 'assistant' ? 'desk' : 'reception';
+    var rel = seatAlloc.release(svc.actorId);
+    handlePromotions(rel.promotions);
+    coffeeScheduler.finish(clock.elapsedTime);
+    coffeeCupStayUntil = clock.elapsedTime + COFFEE_SERVICE.cupStaySec;
+    coffeeService = null;
+    refreshActivityUI();
+  }
+  function updateCoffeeService(dt, t) {
+    ensureCoffeeProps();
+    var props = coffeeProps;
+    /* scheduled + activity triggers (capped in the scheduler) */
+    if (!coffeeService) {
+      var actorId = null, trigger = 'scheduled';
+      if (coffeeActivityDue) {
+        actorId = coffeeScheduler.tap(t, coffeeContext(null));
+        if (actorId) { trigger = 'activity'; coffeeActivityDue = false; }
+      }
+      if (!actorId) actorId = coffeeScheduler.tick(t, coffeeContext(null));
+      if (actorId) beginCoffeeService(actorId, trigger);
+    }
+    var svc = coffeeService;
+    /* served cup rests on desk/coffee table, steam fading, then clears */
+    if (!svc && props.cup.visible && t > coffeeCupStayUntil) {
+      props.cup.visible = false;
+      props.steam.forEach(function (p) { p.visible = false; });
+      props.status.material.color.setHex(0x2ee06f);
+      props.status.material.emissive.setHex(0x2ee06f);
+    }
+    if (!svc) return;
+    var an = svc.an, plan = svc.plan;
+    if (svc.phase === 'brew') {
+      svc.timer += dt;
+      var brew = coffeeBrewState(svc.timer / plan.brewSec);
+      props.status.material.color.setHex(brew.light === 'amber' ? 0xf5b93f : 0x2ee06f);
+      props.status.material.emissive.setHex(brew.light === 'amber' ? 0xf5b93f : 0x2ee06f);
+      props.coffeeTop.visible = brew.fill > 0.05;
+      props.coffeeTop.scale.set(0.4 + brew.fill * 0.6, 1, 0.4 + brew.fill * 0.6);
+      updateCoffeeSteam(props, COFFEE_SERVICE.cupBrew, brew.steam, t);
+      if (svc.timer >= plan.brewSec) {
+        svc.phase = 'carry-to-owner'; an.coffeePose = 'carry';
+        props.steam.forEach(function (p) { p.visible = false; });
+        startActivity(an.agent, { activity: 'coffee',
+          label: 'Serving coffee to ' + OWNER.name, path: plan.toServe,
+          standing: true, seatYaw: plan.serveSpot.yaw,
+          onArrive: function () {
+            if (!coffeeService || coffeeService.an !== an) return;
+            coffeeService.phase = 'handover'; coffeeService.timer = 0;
+            coffeeService.cupFrom = { x: props.cup.position.x,
+              y: props.cup.position.y, z: props.cup.position.z };
+            an.coffeePose = 'handover';
+            var ownerH = coffeeActorAnim('owner');
+            if (ownerH) ownerH.coffeePose = 'accept';
+            eventBubble(an, plan.bubbles.serve, 'speech', 'coffee', 5);
+          } });
+      }
+    } else if (svc.phase === 'carry-to-owner') {
+      var wp = agentWorldPos(an);
+      var yaw = an.yawWorld == null ? 0 : an.yawWorld;
+      props.cup.position.set(wp.x + Math.sin(yaw) * 0.44, 1.08,
+        wp.z + Math.cos(yaw) * 0.44);
+      props.cup.visible = true;
+      updateCoffeeSteam(props, { x: props.cup.position.x, y: 1.2,
+        z: props.cup.position.z }, 0.45, t);
+    } else if (svc.phase === 'handover' || svc.phase === 'owner-drink') {
+      /* Hand-to-hand: cup travels server hands -> meeting point ->
+         owner hand -> owner mouth -> desk/coffee table. It never
+         teleports, and the holder flips only at the meeting point. */
+      svc.timer += dt;
+      var total = plan.handoverSec + plan.drinkSec;
+      var hs = coffeeHandoverState(svc.timer / total);
+      svc.cupHolder = hs.cupHolder; svc.handoverPhase = hs.phase;
+      var owner = coffeeActorAnim('owner');
+      if (owner) owner.coffeePose = hs.phase === 'drink' ? 'drink' : 'accept';
+      an.coffeePose = hs.phase === 'extend' || hs.phase === 'transfer'
+        ? 'handover' : 'serve';
+      var from = svc.cupFrom || plan.handoverCup;
+      var lerp3 = function (a, b, k) { return {
+        x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k,
+        z: a.z + (b.z - a.z) * k }; };
+      var cupAt;
+      if (hs.phase === 'extend')
+        cupAt = lerp3(from, plan.handoverCup, hs.serverReach);
+      else if (hs.phase === 'transfer')
+        cupAt = plan.handoverCup;
+      else if (hs.phase === 'drink')
+        cupAt = lerp3(plan.handoverCup, plan.drinkCup, hs.drinkLift);
+      else
+        cupAt = lerp3(plan.drinkCup, plan.serveCup, 1 - hs.ownerReach);
+      props.cup.position.set(cupAt.x, cupAt.y, cupAt.z);
+      props.cup.visible = true;
+      updateCoffeeSteam(props, { x: cupAt.x, y: cupAt.y + 0.12, z: cupAt.z },
+        0.55, t);
+      if (!svc.thanked && hs.cupHolder === 'owner') {
+        svc.thanked = true;
+        if (owner) eventBubble(owner, plan.bubbles.thanks, 'speech', 'coffee', 4);
+      }
+      if (svc.phase === 'handover' && hs.phase === 'drink')
+        svc.phase = 'owner-drink';
+      if (svc.timer >= total) {
+        svc.phase = 'return'; an.coffeePose = null;
+        if (owner) owner.coffeePose = null;
+        props.cup.position.set(plan.serveCup.x, plan.serveCup.y, plan.serveCup.z);
+        props.steam.forEach(function (p) { p.visible = false; });
+        startActivity(an.agent, { activity: 'desk',
+          label: svc.actorId === 'assistant' ? 'Back to desk' : 'Back to reception',
+          path: plan.toHome, standing: false, seatYaw: plan.home.yaw,
+          onArrive: finishCoffeeService });
+      }
+    }
+  }
+  function updateCoffeeSteam(props, at, strength, t) {
+    props.steam.forEach(function (puff, i) {
+      if (strength <= 0.02) { puff.visible = false; return; }
+      var ph = (t * 0.55 + i / props.steam.length) % 1;
+      puff.visible = true;
+      puff.position.set(at.x + Math.sin(t * 2.1 + i * 2.4) * 0.03 * ph,
+        at.y + 0.06 + ph * 0.34, at.z + Math.cos(t * 1.7 + i) * 0.02 * ph);
+      var sc = 0.6 + ph * 1.5;
+      puff.scale.set(sc, sc, sc);
+      puff.material.opacity = strength * 0.4 * (1 - ph);
+    });
   }
   /* Route from wherever the agent is now back to the hallway. */
   function exitRoute(a) {
@@ -5119,14 +5872,20 @@ export function startOffice(CFG) {
         turnAgentToward(an, 0, dt); /* face the owner desk */
         pw.wait += dt;
         /* Permission bubble: event at the owner desk, 6s expiry,
-           25s cooldown, only with owner/player nearby. */
+           25s cooldown, only with owner/player nearby. West-offset
+           clearance layout + fade so it never covers the gallery. */
         var nowS = performance.now() / 1000;
+        layoutPermissionBubble(an);
         if (nowS < (an.permBubbleUntil || 0)) {
-          an.permBubble.visible = true; an.permBubble.material.opacity = 1;
+          an.permBubble.visible = true;
+          an.permBubble.material.opacity = bubbleFadeOpacity(
+            an.permBubbleStartedAt, an.permBubbleUntil, nowS,
+            ownerBubbleLayout('permission', topBlend).opacity);
         } else {
           an.permBubble.visible = false; an.permBubble.material.opacity = 0;
           if (nowS >= (an.permBubbleCooldownUntil || 0) &&
               (audienceFor(an) || audienceFor(an, true))) {
+            an.permBubbleStartedAt = nowS;
             an.permBubbleUntil = nowS + 6;
             an.permBubbleCooldownUntil = nowS + 6 + BUBBLE_RULES.cooldownSec;
           }
@@ -5193,9 +5952,9 @@ export function startOffice(CFG) {
       an.behavior = behavior;
       an.arms.forEach(function (arm) {
         var sx, ex;
-        if (greeting && arm.sideSign > 0) {
+        if (greeting && !an.coffeePose && arm.sideSign > 0) {
           sx = -2.5 + Math.sin(t * 6) * 0.22; ex = -0.35; /* wave hello */
-        } else if (waiting && arm.sideSign > 0) {
+        } else if (waiting && !an.coffeePose && arm.sideSign > 0) {
           sx = -2.45 + Math.sin(t * 3.2) * 0.13; ex = -0.28; /* raised hand asking */
         } else if (an.researchPose === 'scan' && arm.sideSign > 0) {
           sx = -1.35 + Math.sin(t * 1.4 + an.seed) * 0.3; ex = -0.35; /* scanning shelf */
@@ -5206,6 +5965,22 @@ export function startOffice(CFG) {
         } else if (an.researchPose === 'read-desk') {
           sx = -0.5; ex = arm.sideSign > 0
             ? -0.75 + Math.max(0, Math.sin(t * 0.9 + an.seed)) * 0.35 : -0.75; /* page turns */
+        } else if (an.coffeePose === 'handover') {
+          sx = -1.08; ex = -0.28; /* both hands extend the cup to the owner */
+        } else if (an.coffeePose === 'accept' && arm.sideSign > 0) {
+          sx = -1.02; ex = -0.32; /* owner reaches out and takes the cup */
+        } else if (an.coffeePose === 'accept') {
+          sx = -0.38; ex = -0.55;
+        } else if (an.coffeePose === 'drink' && arm.sideSign > 0) {
+          sx = -1.85; ex = -1.65; /* owner raises the cup and drinks */
+        } else if (an.coffeePose === 'drink') {
+          sx = -0.38; ex = -0.55;
+        } else if (an.coffeePose === 'carry' || an.coffeePose === 'serve') {
+          sx = -0.62; ex = -0.95; /* both hands carry the cup + saucer */
+        } else if (an.coffeePose === 'brew' && arm.sideSign > 0) {
+          sx = -0.95 + Math.sin(t * 2.2) * 0.06; ex = -0.35; /* press/hold at machine */
+        } else if (an.coffeePose === 'brew') {
+          sx = -0.45; ex = -0.7; /* steadying the cup */
         } else if (walking) {
           sx = Math.sin(an.walkPhase + arm.phase) * 0.5; ex = -0.42;
         } else if (stand > 0.05) {
@@ -5270,6 +6045,10 @@ export function startOffice(CFG) {
         an.head.rotation.y = Math.sin(t * 0.6 + an.seed) * 0.12;
       } else if (an.researchPose === 'read-stand' || an.researchPose === 'read-desk') {
         an.head.rotation.x = 0.38; an.head.rotation.y = Math.sin(t * 0.8 + an.seed) * 0.08;
+      } else if (an.coffeePose === 'drink') {
+        an.head.rotation.x = -0.1; an.head.rotation.y = 0; /* drinking */
+      } else if (an.coffeePose === 'accept') {
+        an.head.rotation.x = 0.05; an.head.rotation.y = 0;
       } else if (an.mode === 'seated' && a.state === 'working') {
         an.head.rotation.x = behavior === 'sip' ? -0.08
           : behavior === 'stretch' ? -0.14
@@ -5298,6 +6077,10 @@ export function startOffice(CFG) {
       an.bubble.position.y = labelY + 1.22;
       an.permBubble.position.y = labelY + 1.5;
       if (an.speechBubble) an.speechBubble.position.y = 2.55 + stand * 0.38 + topBlend * 0.7;
+      /* Owner-cabin sprites: west-offset clearance layout overrides
+         the centred positions above so paintings stay visible. */
+      layoutOwnerBubbles(an);
+      if (waiting) layoutPermissionBubble(an);
     });
     camDotMat.emissiveIntensity = (Math.floor(t * 1.6) % 2 === 0) ? 1.9 : 0.25;
     if (permissionRing) {
@@ -5441,6 +6224,7 @@ export function startOffice(CFG) {
     var btn = document.getElementById('tourBtn');
     if (btn) { btn.disabled = false; btn.textContent = 'Director tour'; }
     showToast(OWNER.name + ' finished the review tour and is back in the cabin');
+    coffeeActivityDue = true; /* activity trigger: coffee after the tour */
   }
   function updateDirectorTour(dt, t) {
     if (!directorTour) return;
@@ -5921,8 +6705,10 @@ export function startOffice(CFG) {
     var t = clock.elapsedTime;
     try {
       updateDoors(animDt);
+      updateWindows(animDt);
       updatePermissionWalk(animDt);
       updateActivities(animDt);
+      updateCoffeeService(animDt, t);
       updateDirectorTour(animDt, t);
       updateAssistant(animDt);
       if (camAnim) {
@@ -6387,6 +7173,37 @@ export function startOffice(CFG) {
         visibleAfterFeed: cctvUnits.filter(function (u) { return u.visible; }).length,
         totalUnits: cctvUnits.length };
     },
+    ownerCabinState: function () {
+      return { bounds: OWNER_CABIN.bounds, walkway: OWNER_CABIN.walkway,
+        sofaSideTable: OWNER_CABIN.sofaSideTable,
+        coffeeCounter: OWNER_CABIN.coffeeCounter,
+        bookshelf: OWNER_CABIN.bookshelf,
+        flooring: OWNER_CABIN.flooring,
+        wallPaintings: OWNER_CABIN.wallPaintings,
+        bubbleLayout: OWNER_BUBBLE_LAYOUT,
+        bubbleIssues: ownerBubbleIssues(),
+        topViewPacking: TOP_VIEW_PACKING,
+        topViewPackingIssues: topViewPackingIssues(),
+        windows: operableWindows.map(function (w) {
+          return { name: w.name, at: w.at, open: w.machine.open,
+            state: w.machine.state, angle: w.machine.angle,
+            sashAngles: w.sashes.map(function (x) { return x.pivot.rotation.y; }) };
+        }) };
+    },
+    toggleOwnerWindow: toggleOwnerWindow,
+    coffeeState: function () {
+      return { active: coffeeService ? { actorId: coffeeService.actorId,
+          phase: coffeeService.phase, trigger: coffeeService.trigger,
+          cupHolder: coffeeService.cupHolder || null,
+          handoverPhase: coffeeService.handoverPhase || null,
+          ownerAt: coffeeService.plan.ownerAt } : null,
+        scheduler: coffeeScheduler.state(),
+        brewSeatFree: seatAlloc.freeCount('coffee'),
+        cupVisible: !!(coffeeProps && coffeeProps.cup.visible) };
+    },
+    startCoffeeService: function (actorId) {
+      return startCoffeeService('tap', actorId || null);
+    },
     windowsState: function () {
       return { count: windowGroups.length,
         groups: windowGroups.map(function (g) {
@@ -6407,7 +7224,12 @@ export function startOffice(CFG) {
           topBubbleVisible: !!(an.bubble && an.bubble.visible &&
             an.bubble.material.opacity > 0),
           topBubbleUntil: an.bubble ? an.bubble.userData.eventBubbleUntil : null,
-          topBubbleActive: !!(an.bubble && now < an.bubble.userData.eventBubbleUntil) };
+          topBubbleActive: !!(an.bubble && now < an.bubble.userData.eventBubbleUntil),
+          labelOpacity: an.label ? an.label.material.opacity : null,
+          speechOpacity: an.speechBubble ? an.speechBubble.material.opacity : null,
+          speechScale: an.speechBubble ? { x: an.speechBubble.scale.x,
+            y: an.speechBubble.scale.y } : null,
+          ownerInDeskZone: ownerInDeskZone(an) };
       });
     },
     receptionistState: function () {

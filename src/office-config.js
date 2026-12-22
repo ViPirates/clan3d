@@ -44,7 +44,7 @@ function unit(i, fields) {
   };
 }
 function baseOffice(fields) {
-  const agents = fields.agents.slice(0, 18);
+  const agents = fields.agents.slice(0, 72); // 24 rooms x 3 desks
   const working = agents.filter(a => a.state === "working").length;
   const quiet = agents.filter(a => a.state === "quiet").length;
   const creditsTotal = agents.some(a => a.credits != null)
@@ -62,7 +62,7 @@ function baseOffice(fields) {
     meetingLines: fields.meetingLines || [],
     mode: fields.mode, allocation: fields.allocation || null,
     scaling: planOffice({ roomsNeeded: fields.roomsNeeded ?? agents.length,
-      agents: agents.length }),
+      agents: agents.length, strategy: fields.scalingStrategy }),
     demoTour: !!fields.demoTour,
   };
 }
@@ -81,7 +81,7 @@ export function demoOfficeConfig() {
     mode: "demo", demoTour: true, company: "Demo Clan HQ", badge: "DEMO · SAMPLE CLAN · NOT REAL AGENTS",
     dataLabel: "Demo sample data", camTimeLabel: "DEMO",
     creditsAsOf: "demo sample",
-    owner: { name: "Alex", title: "Founder" }, assistant: { name: "Aria" },
+    owner: { name: "Alex", title: "Founder" }, assistant: { name: "June" },
     activityNote: "Demo mode: sample clan with sample credits. Open a GitHub repo to scan a real project into this office.",
     meetingLines: ["Demo meeting room.", "Agents meet here for reviews."],
     feed: ["Demo clan — sample data", "Nova is polishing the landing page", "Atlas is building checkout", "Sage needs deploy approval (demo)"],
@@ -102,7 +102,7 @@ export function demoOfficeConfig() {
 // ---------- GitHub project scan -> office ----------
 export function scanToOfficeConfig(clan) {
   const scan = clan.scan;
-  const rooms = (clan.rooms || []).slice(0, 6); const roomsNeeded = (clan.rooms || []).length;
+  const rooms = (clan.rooms || []).slice(0, 24); const roomsNeeded = (clan.rooms || []).length;
   const agentsByRoom = {};
   for (const a of clan.agents) if (a.room && !agentsByRoom[a.room]) agentsByRoom[a.room] = a;
   const usedAgents = new Set();
@@ -189,6 +189,7 @@ export function scanToOfficeConfig(clan) {
 export function configToOfficeConfig(config, clan) {
   const scanCfg = clan ? scanToOfficeConfig(clan) : null;
   return baseOffice({
+    scalingStrategy: config.scaling?.strategy || config.scalingStrategy,
     mode: "config", company: config.company || scanCfg?.company || "My Clan HQ",
     badge: clan ? "CONFIG + PROJECT SCAN" : "CONFIG · .clan3d.json",
     dataLabel: scanCfg?.dataLabel || "From .clan3d.json",
@@ -201,7 +202,8 @@ export function configToOfficeConfig(config, clan) {
       (clan ? "; rooms and boards still show the scanned project." : "."),
     meetingLines: scanCfg?.meetingLines || ["Agents meet here for reviews."],
     feed: scanCfg?.feed || [],
-    agents: config.agents.slice(0, 6).map((a, i) => {
+    roomsNeeded: config.agents.length,
+    agents: config.agents.slice(0, 24).map((a, i) => {
       const roomUnit = scanCfg?.agents[i];
       const state = a.status === "needs_permission" || a.activity === "needs_permission" ? "permission"
         : a.status === "done" ? "done" : a.status === "quiet" || a.activity === "quiet" ? "quiet" : "working";
@@ -292,7 +294,7 @@ export function ownerToOfficeConfig(clan, swapBase = "") {
     dataLabel: `Loaded ${when}`, camTimeLabel: when,
     owner: { name: p.name, title: p.company || (p.type === "Organization" ? "Organization" : "GitHub user") },
     assistant: { name: "Clan Assistant" },
-    activityNote: "One room per repo (6 most recently active; forks/archived deprioritised, never hidden — Repos panel lists all). " +
+    activityNote: "One room per repo (24 most recently active rendered across main + annex/floors; forks/archived deprioritised, never hidden — Repos panel lists all). " +
       "Working/quiet state comes from last-push recency. " +
       (clan.includesPrivate ? "Private repos included via your token."
         : "Public repos only — add your own GitHub token in Settings to include private repos."),
@@ -358,12 +360,13 @@ export function liveOfficeConfig(state, opts = {}) {
   }
   const overflowNote = [
     alloc.overflowProjects.length
-      ? `${alloc.overflowProjects.length} more project(s) not rendered (6-room cap): ${alloc.overflowProjects.map(o => o.project).join(", ")}.` : "",
+      ? `${alloc.overflowProjects.length} more project(s) not rendered (24-room cap): ${alloc.overflowProjects.map(o => o.project).join(", ")}.` : "",
     alloc.overflowAgents.length
       ? `${alloc.overflowAgents.length} agent(s) listed without a desk (3-per-room cap): ${alloc.overflowAgents.map(o => o.name).join(", ")}.` : "",
   ].filter(Boolean).join(" ");
   const when = new Date().toLocaleTimeString("en-GB", { hour: "numeric", minute: "2-digit" });
   return baseOffice({
+    scalingStrategy: opts.scalingStrategy,
     mode: demo ? "demo-workflow" : "live", roomsNeeded: alloc.rooms.length + alloc.overflowProjects.length,
     company: opts.company || "Agent HQ",
     badge: demo ? "DEMO · SIMULATED CLAUDE WORKFLOW · NOT REAL AGENTS"

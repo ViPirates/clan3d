@@ -18,6 +18,16 @@ test("config: rejects missing/duplicate ids and bad activity", () => {
   assert.equal(validateConfig({ agents: [] }).ok, false);
   assert.equal(validateConfig(null).ok, false);
 });
+test("config: assistant/receptionist/scaling survive normalisation (generic sync)", () => {
+  const v = validateConfig({ assistant: { name: "June" }, receptionist: { name: "Rae" },
+    scaling: { strategy: "floor" }, agents: [{ id: "a", name: "A" }] });
+  assert.equal(v.ok, true);
+  assert.equal(v.config.assistant.name, "June");
+  assert.equal(v.config.receptionist.name, "Rae");
+  assert.equal(v.config.scaling.strategy, "floor");
+  assert.equal(validateConfig({ scaling: { strategy: "tower" },
+    agents: [{ id: "a", name: "A" }] }).ok, false);
+});
 test("config: demo clan is valid and labelled demo provider", () => {
   const d = demoConfig();
   assert.equal(d.agents.length, 6);
@@ -224,8 +234,11 @@ test("office: .clan3d.json overrides identity/agents, scan boards retained", () 
 test("engine: no personal data baked into the genericised viewer code", () => {
   const banned = [/tenvara/i, /voidgarden/i, /fire worm/i, /orbital/i, /vi portfolio/i,
     /vipirates/i, /managing director/i, /3:04/, /21 dec/i, /40761066/, /7406260/,
-    /\bVi\b/, /\bMuse\b/, /snapshot/i];
-  for (const file of ["../src/engine.js", "../index.html", "../src/office-config.js"]) {
+    /\bVi\b/, /\bMuse\b/, /romantic/i, /passcode/i,
+    /privateCheck/, /\bAria\b/, /Vi HQ/i, /gold bell/i, /make-?out/i];
+  for (const file of ["../src/engine.js", "../index.html", "../src/office-config.js",
+    "../src/config.js", "../src/main.js", "../src/office-life.js", "../src/scaling.js",
+    "../src/github.js", "../src/workflow.js", "../src/events.js", "../src/seats.js"]) {
     const text = readFileSync(new URL(file, import.meta.url), "utf8");
     for (const re of banned) assert.ok(!re.test(text), `${file} contains ${re}`);
   }
@@ -398,7 +411,7 @@ const repoFixture = (name, pushed, extra = {}) => ({
   ...extra,
 });
 
-test("owner: rooms = 6 most recent, forks/archived deprioritised not hidden", () => {
+test("owner: rooms = 24 most recent, forks/archived deprioritised not hidden", () => {
   const repos = [
     repoFixture("fresh-fork", "2026-12-21T00:00:00Z", { fork: true }),
     repoFixture("old-archived", "2026-12-20T00:00:00Z", { archived: true }),
@@ -406,17 +419,20 @@ test("owner: rooms = 6 most recent, forks/archived deprioritised not hidden", ()
       repoFixture(`repo${i}`, `2026-12-${19 - i}T00:00:00Z`)),
   ];
   const rooms = selectRoomRepos(repos);
-  assert.equal(rooms.length, 6);
-  assert.ok(!rooms.some(r => r.name === "fresh-fork"));
-  assert.ok(!rooms.some(r => r.name === "old-archived"));
+  assert.equal(rooms.length, 9); // under the 24-room cap: every repo gets a room
   assert.equal(rooms[0].name, "repo0");
+  assert.deepEqual(rooms.slice(-2).map(r => r.name).sort(),
+    ["fresh-fork", "old-archived"]); // deprioritised to the end, never hidden
+  const many = selectRoomRepos(Array.from({ length: 30 }, (_, i) =>
+    repoFixture(`r${i}`, `2026-12-${String(28 - (i % 28)).padStart(2, "0")}T00:00:00Z`)));
+  assert.equal(many.length, 24);
   const clan = mapOwnerToClan({
     profile: { login: "acme", name: "Acme", type: "Organization", public_repos: 9, followers: 5 },
     repos, events: [], now: NOW,
   });
   assert.equal(clan.repos.length, 9); // nothing hidden
-  assert.equal(clan.roomRepos.length, 6);
-  assert.equal(clan.repos.find(r => r.name === "fresh-fork").inOffice, false);
+  assert.equal(clan.roomRepos.length, 9);
+  assert.equal(clan.repos.find(r => r.name === "fresh-fork").inOffice, true);
   assert.equal(clan.repos.find(r => r.name === "repo0").inOffice, true);
 });
 

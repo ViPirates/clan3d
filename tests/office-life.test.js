@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { speechLines, tourReply, tourStops, cctvFrame, frameIsPacked,
+import { speechLines, createBubbleGate, bubbleAudience, edgeEntered, BUBBLE_RULES, tourReply, tourStops, cctvFrame, frameIsPacked,
   WINDOW_PLAN, windowOverlapsScreen, staleInfo, markStaleAgents,
   withCctvUnitsHidden, followCamPose, clampFollowPos,
   MEETING_ROOM_PLAN, meetingWalkways, createDoorState,
@@ -364,6 +364,7 @@ test("layout: right-side flower pot removed, no plant/furniture blocks any door 
   const { readFileSync } = await import("node:fs");
   // The pot that blocked the meeting-room door approach is gone everywhere
   assert.equal(FURNITURE_RECTS.find((f) => f.name === "hallPlantE2"), undefined);
+  const life = readFileSync(new URL("../src/office-life.js", import.meta.url), "utf8");
   const engine = readFileSync(new URL("../src/engine.js", import.meta.url), "utf8");
   assert.doesNotMatch(engine, /plant\(scene, 20\.9, 1\.25/);
   // Entry lanes exist for all 15 doors and the full audit (swing + entry) is clean
@@ -408,10 +409,15 @@ test("layout: corner pots share one offset standard; assistant desk to wall", as
   const rp = centre("researchPlant");
   assert.equal(+(rp.x - (-22)).toFixed(2), POT_CORNER_OFFSET.x);
   assert.equal(+(rp.z - 4).toFixed(2), POT_CORNER_OFFSET.z);
-  // Owner-left pot: SW corner of cabin x[13,22] z[2,12] — same offsets
+  // Owner left-hand pot: east-side corner of cabin x[13,22] z[2,12]
+  // (mirrored from the wrong west side) — same offsets; the
+  // swapped pre-existing plant sits at the vacated west corner.
   const op = centre("ownerLeftPlant");
-  assert.equal(+(op.x - 13).toFixed(2), POT_CORNER_OFFSET.x);
+  assert.equal(+(22 - op.x).toFixed(2), POT_CORNER_OFFSET.x);
   assert.equal(+(12 - op.z).toFixed(2), POT_CORNER_OFFSET.z);
+  const sp = centre("ownerSwapPlant");
+  assert.equal(+(sp.x - 13).toFixed(2), POT_CORNER_OFFSET.x);
+  assert.equal(+(12 - sp.z).toFixed(2), POT_CORNER_OFFSET.z);
   // Assistant desk shifted toward north wall (gap 1.0m -> 0.65m),
   // clear of owner desk, big screen, sofa and door (audit)
   const ad = centre("assistantDesk");
@@ -420,7 +426,8 @@ test("layout: corner pots share one offset standard; assistant desk to wall", as
   assert.match(engine, /desk\(g, 3\.05, 3\.9, 0, 2\.6\)/);
   assert.match(engine, /g, 3\.05, 3\.07\)/); // seat moved with desk
   assert.match(engine, /laptop\(g, 4\.02, 0\.775, 3\.97/);
-  assert.match(engine, /plant\(g, 3\.9, -4\.45, 0\.9\)/);
+  assert.match(engine, /plant\(g, -3\.9, -4\.45, 0\.9\)/);
+  assert.doesNotMatch(engine, /plant\(g, 3\.9, -4\.45, 0\.9\)/);
   assert.doesNotMatch(engine, /plant\(g, 4\.0, 4\.52/);
   assert.deepEqual(layoutAuditIssues([...SEAT_CATALOGUE, ...WAITING_SPOTS]), []);
 });
@@ -506,12 +513,26 @@ test("parity: research + receptionist + shared office features in every mode", a
   // shared engine features are mode-independent (single engine + config):
   // parking mirror, doors, windows, receptionist, scheduler, CCTV, tour,
   // research routine, stale snooze — all present once, used by every mode.
+  const life = readFileSync(new URL("../src/office-life.js", import.meta.url), "utf8");
   const engine = readFileSync(new URL("../src/engine.js", import.meta.url), "utf8");
   for (const marker of ["startResearchRoutine", "planResearchVisit", "animatedDoor",
     "WINDOW_OPENINGS", "receptionGreetings", "createActivityScheduler",
-    "withCctvUnitsHidden", "directorTour"])
-    assert.ok(engine.includes(marker), `engine missing ${marker}`);
-  const life = readFileSync(new URL("../src/office-life.js", import.meta.url), "utf8");
+    "withCctvUnitsHidden", "directorTour", "buildAnnexBuilding", "buildUpperFloor",
+    "annexLobbyDoor", "roomDoor", "realWindow", "windowWallZ", "setFloorView",
+    "sameFloorProximity", "createSecondFingerSprint", "syncSprintUI",
+    "createBubbleGate", "eventBubble", "mergeStatic", "stairEyeY",
+    "staircaseCctvFrame", "STAIR_SIDE_ROOMS", "STAIRCASE_WINDOW"])
+    assert.ok(engine.includes(marker) || life.includes(marker) ||
+      readFileSync(new URL("../src/scaling.js", import.meta.url), "utf8").includes(marker),
+      `generic feature missing ${marker}`);
+  // every mode feeds the same engine shape: owner/assistant/receptionist/
+  // scaling/agents — so doors/windows/parking/CCTV/tour/seating/scheduler/
+  // bubbles/flicker/crash fixes apply identically in all modes.
+  for (const modeCfg of [demo, cfg, live, owner]) {
+    assert.ok(modeCfg.owner?.name && modeCfg.assistant?.name && modeCfg.receptionist?.name);
+    assert.ok(modeCfg.scaling && Array.isArray(modeCfg.agents) && modeCfg.agents.length);
+  }
+  assert.doesNotMatch(engine, /"both"\s*:/); // no Both-floors state
   assert.match(life, /meeting-left/); assert.match(life, /meeting-right/); // parking mirror
   assert.doesNotMatch(engine, /plant\(scene, 20\.9, 1\.25/); // flower pot gone
   const main = readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
@@ -523,26 +544,63 @@ test("parity: research + receptionist + shared office features in every mode", a
   }
 });
 
-test("scaling: tiers 6/12/18/24 rooms, pairs, length first, floor trigger", async () => {
+test("scaling: campus default 6/12/18/24, annex overflow, no overlap", async () => {
   const { planOffice, scalingAuditIssues, SCALING } = await import("../src/scaling.js");
   const p6 = planOffice({ roomsNeeded: 6, agents: 6 });
-  assert.deepEqual([p6.tier, p6.rooms, p6.floors, p6.lengthM], ["default", 6, 1, 49.8]);
-  assert.equal(p6.playArea, null);
-  const p8 = planOffice({ roomsNeeded: 7, agents: 7 }); // odd -> pair
-  assert.deepEqual([p8.rooms, p8.lengthM], [8, 58.8]);
+  assert.deepEqual([p6.strategy, p6.tier, p6.rooms, p6.floors, p6.lengthM, p6.buildings.length],
+    ["campus", "default", 6, 1, 49.8, 1]);
+  assert.equal(p6.playArea, null); assert.equal(p6.campus, null);
+  const p8 = planOffice({ roomsNeeded: 7, agents: 7 }); // odd -> pair, overflow to annex
+  assert.deepEqual([p8.rooms, p8.tier, p8.buildings.map(b => b.rooms)], [8, "campus", [6, 2]]);
   const p12 = planOffice({ roomsNeeded: 12, agents: 12 });
-  assert.deepEqual([p12.tier, p12.floors, p12.lengthM], ["extended", 1, SCALING.maxLengthM]);
+  assert.deepEqual([p12.tier, p12.floors, p12.buildings.map(b => b.rooms)],
+    ["campus", 1, [6, 6]]);
   const p18 = planOffice({ roomsNeeded: 18, agents: 18 });
-  assert.equal(p18.tier, "two-floor"); assert.equal(p18.floors, 2);
-  assert.ok(p18.lengthM <= SCALING.maxLengthM);
-  assert.ok(p18.stairs.route.at(-1).y === SCALING.floorHeightM); // stairs reach floor 2
+  assert.equal(p18.tier, "campus"); assert.equal(p18.floors, 1); assert.equal(p18.stairs, null);
+  assert.deepEqual(p18.buildings.map(b => [b.id, b.rooms]), [["main", 6], ["annex-1", 12]]);
+  const annex = p18.buildings[1];
+  assert.equal(annex.agentRoomsOnly, true); assert.deepEqual(annex.coreRooms, []);
+  assert.equal(annex.smallOffice.walkView, true); assert.equal(annex.smallOffice.topView, true);
+  assert.ok(annex.doors >= annex.rooms + 1 && annex.windows >= annex.rooms * 2 && annex.cctv >= annex.rooms + 1);
+  assert.ok(annex.rect.minX > p18.buildings[0].rect.maxX); // another building, courtyard gap
+  assert.equal(p18.campus.paths.length, 1);
+  assert.ok(p18.campus.walkRoute.at(-1).x > annex.rect.minX); // path reaches annex lobby
+  assert.ok(p18.city.eastRoadX > annex.rect.maxX); // map grows beyond campus
   const p24 = planOffice({ roomsNeeded: 24, agents: 24 });
-  assert.deepEqual([p24.rooms, p24.floors, p24.roomsPerFloor], [24, 2, 12]);
-  for (const p of [p6, p8, p12, p18, p24]) assert.deepEqual(scalingAuditIssues(p), []);
-  // parking + city scale with length, never overlap
+  assert.deepEqual(p24.buildings.map(b => b.rooms), [6, 12, 6]);
+  assert.equal(p24.parkingBays, 25);
+  const p36 = planOffice({ roomsNeeded: 36, agents: 36 }); // rendered cap 24
+  assert.equal(p36.rooms, 24);
+  for (const p of [p6, p8, p12, p18, p24, p36]) assert.deepEqual(scalingAuditIssues(p), []);
   assert.ok(p24.parkingBays > p6.parkingBays);
   assert.ok(p12.city.eastRoadX > p6.city.eastRoadX);
-  assert.deepEqual(p6.coreRooms, p24.coreRooms); // fixed core
+  assert.ok(p24.city.neighbourShiftM > p12.city.neighbourShiftM);
+  assert.deepEqual(p6.coreRooms, p24.coreRooms); // fixed core, main only
+});
+
+test("scaling: floor strategy retained as config alternative 6/12/18/24", async () => {
+  const { planOffice, scalingAuditIssues, SCALING } = await import("../src/scaling.js");
+  const f6 = planOffice({ roomsNeeded: 6, strategy: "floor" });
+  assert.deepEqual([f6.strategy, f6.tier, f6.floors, f6.lengthM], ["floor", "default", 1, 49.8]);
+  const f12 = planOffice({ roomsNeeded: 12, strategy: "floor" });
+  assert.deepEqual([f12.tier, f12.floors, f12.lengthM], ["two-floor", 2, 49.8]);
+  const f18 = planOffice({ roomsNeeded: 18, strategy: "floor" });
+  assert.equal(f18.tier, "two-floor"); assert.equal(f18.floors, 3); assert.equal(f18.campus, null);
+  assert.ok(f18.lengthM <= SCALING.maxLengthM);
+  assert.ok(f18.stairs.route.at(-1).y === SCALING.floorHeightM); // stairs reach floor 2
+  assert.equal(f18.stairs.flights.length, 2); // floor 2->3 flight too
+  const f24 = planOffice({ roomsNeeded: 24, strategy: "floor" });
+  assert.deepEqual([f24.rooms, f24.floors, f24.roomsPerFloor], [24, 3, 10]);
+  for (const p of [f6, f12, f18, f24]) assert.deepEqual(scalingAuditIssues(p), []);
+  // invalid strategy falls back to campus default; config choice plumbing
+  assert.equal(planOffice({ roomsNeeded: 18, strategy: "bogus" }).strategy, "campus");
+  const { configToOfficeConfig, liveOfficeConfig } = await import("../src/office-config.js");
+  const cfg = configToOfficeConfig({ company: "X", scaling: { strategy: "floor" },
+    agents: [{ id: "a", name: "A", role: "r" }] }, null);
+  assert.equal(cfg.scaling.strategy, "floor");
+  assert.equal(liveOfficeConfig({ agents: {}, feed: [] }).scaling.strategy, "campus");
+  assert.equal(liveOfficeConfig({ agents: {}, feed: [] },
+    { scalingStrategy: "floor" }).scaling.strategy, "floor");
 });
 
 test("scaling: empty room at default size becomes play area, converts back", async () => {
@@ -559,10 +617,10 @@ test("scaling: empty room at default size becomes play area, converts back", asy
   assert.ok(live.scaling.playArea, "live small team gets play area");
   const { readFileSync } = await import("node:fs");
   const engine = readFileSync(new URL("../src/engine.js", import.meta.url), "utf8");
-  for (const m of ["Play Area", "pool", "setFloorView", "Stairs", "floor2Group"])
+  for (const m of ["Play Area", "pool", "setFloorView", "Stairs", "buildUpperFloor", "buildAnnexBuilding", "Annex Building", "Campus Path"])
     assert.ok(engine.toLowerCase().includes(m.toLowerCase()), m);
   const docs = readFileSync(new URL("../docs/OFFICE-SCALING.md", import.meta.url), "utf8");
-  assert.match(docs, /second floor/i); assert.match(docs, /play area/i);
+  assert.match(docs, /second floor/i); assert.match(docs, /play area/i); assert.match(docs, /campus/i); assert.match(docs, /annex/i);
 });
 
 test("research books: agent faces shelf front, page flips over top, tall shelf", async () => {
@@ -621,4 +679,623 @@ test("research books: agent faces shelf front, page flips over top, tall shelf",
   }
   assert.match(engine, /BOOKSHELF\.height \/ 2/);
   assert.match(engine, /lvl < BOOKSHELF\.rows/);
+});
+
+test("bubbles: event-only gate, audience required, duration + cooldown, no idle/rotating", () => {
+  const gate = createBubbleGate();
+  // idle/ambient/rotating triggers never show a bubble
+  assert.equal(gate.trigger("gamer", "idle", 0, { audience: true }), false);
+  assert.equal(gate.trigger("gamer", "rotating", 0, { audience: true }), false);
+  // gaming invite needs someone around
+  assert.equal(gate.trigger("gamer", "proximity", 0, { audience: false }), false);
+  assert.equal(gate.active("gamer", 0), false);
+  assert.equal(gate.trigger("gamer", "proximity", 0, { audience: true }), true);
+  assert.equal(gate.active("gamer", BUBBLE_RULES.showSec - 0.1), true);
+  // no retrigger while showing, hides after duration, cooldown after that
+  assert.equal(gate.trigger("gamer", "proximity", 1, { audience: true }), false);
+  assert.equal(gate.active("gamer", BUBBLE_RULES.showSec + 0.1), false);
+  assert.equal(gate.trigger("gamer", "proximity",
+    BUBBLE_RULES.showSec + 1, { audience: true }), false);
+  assert.equal(gate.trigger("gamer", "proximity",
+    BUBBLE_RULES.showSec + BUBBLE_RULES.cooldownSec + 0.1,
+    { audience: true }), true);
+  // directed interactions carry their own audience
+  assert.equal(gate.trigger("mia", "talk", 0, {}), true);
+  assert.equal(gate.trigger("peer", "review", 0, {}), true);
+  assert.equal(gate.trigger("stop", "tour", 0, {}), true);
+  // receptionist greeting needs someone to come to her
+  assert.equal(gate.trigger("mia2", "greeting", 0, { audience: false }), false);
+  assert.equal(gate.trigger("mia2", "greeting", 0, { audience: true }), true);
+});
+
+test("bubbles: audience is walk player; agents only for social exceptions", () => {
+  const speaker = { x: 0, z: 0 };
+  // nobody around -> no invite/greeting
+  assert.equal(bubbleAudience(speaker, [{ x: 20, z: 0 }], { x: 20, z: 0 }, "walk"), false);
+  // walk player around the gaming agent -> audience
+  assert.equal(bubbleAudience(speaker, [], { x: 2, z: 0 }, "walk"), true);
+  // top view player is not embodied -> not an audience by itself
+  assert.equal(bubbleAudience(speaker, [], { x: 2, z: 0 }, "top"), false);
+  // agents merely near each other do NOT keep activity bubbles firing
+  assert.equal(bubbleAudience(speaker, [{ x: 1, z: 1 }], null, "top"), false);
+  assert.equal(bubbleAudience(speaker, [{ x: 1, z: 1 }], null, "walk"), false);
+  // gaming invite / reception welcome explicitly allow agent audience
+  assert.equal(bubbleAudience(speaker, [{ x: 1, z: 1 }], null, "top", null,
+    { allowAgents: true }), true);
+  // the speaker alone never counts as their own audience
+  assert.equal(bubbleAudience(speaker, [speaker], null, "walk"), false);
+});
+
+test("bubbles: idle load zero — spawn proximity, coordinating, welcome, sprites", async () => {
+  // first sample near someone never fires; only outside -> inside does
+  assert.equal(edgeEntered(undefined, true), false);
+  assert.equal(edgeEntered(true, true), false);
+  assert.equal(edgeEntered(false, true), true);
+  assert.equal(edgeEntered(false, false), false);
+  // assistant proximity line carries no coordinating claim (talk only)
+  const asst = speechLines({ id: "assistant", agentName: "Ava" }, "desk");
+  assert.doesNotMatch(asst[0].text, /coordinating/i);
+  const { readFileSync } = await import("node:fs");
+  const engine = readFileSync(new URL("../src/engine.js", import.meta.url), "utf8");
+  // no legacy greeting sprite, no ambient coordinating/welcome top bubbles
+  assert.doesNotMatch(engine, /greetBubble = new THREE\.Sprite/);
+  assert.doesNotMatch(engine, /bubble:'Coordinating agents'/);
+  assert.doesNotMatch(engine, /bubble: 'Welcome!'/);
+  // top/activity/arrival/task bubbles all route through the gate
+  assert.match(engine, /function topEventBubble/);
+  assert.match(engine, /topEventBubble\(newAn, 'arrival', 6\)/);
+  assert.match(engine, /topEventBubble\(an, 'activity-change', 6\)/);
+  assert.doesNotMatch(engine, /eventBubbleUntil =\s*\n?\s*performance\.now\(\) \/ 1000 \+ 6/);
+  // welcome is reception-entry only, never tour start
+  assert.doesNotMatch(engine, /tour opens with her greeting/);
+  assert.match(engine, /edgeEntered\(receptionState\.playerWasNear, playerNear\)/);
+  // permission bubble hidden while walking, expiry + cooldown at desk
+  assert.match(engine, /permBubbleCooldownUntil/);
+  assert.doesNotMatch(engine, /an\.permBubble\.visible = true;\n    an\.permBubble\.material\.opacity = 1;\n    var path/);
+});
+
+test("scaling full: overflow agents seated in annex/floor rooms, all modes", async () => {
+  const { planOffice, routeToMainHall, routeFromMainHall, routeBetweenRooms,
+    stairRoute, scalingAuditIssues } = await import("../src/scaling.js");
+  const { liveOfficeConfig, configToOfficeConfig } = await import("../src/office-config.js");
+  const { allocateWorkflow } = await import("../src/workflow.js");
+  // live: 12 projects -> 12 rooms, overflow in annex (campus default)
+  const agents = {};
+  for (let p = 0; p < 12; p++)
+    agents[`a${p}`] = { id: `a${p}`, name: `A${p}`, project: `proj-${p}`,
+      status: "working", task: "work" };
+  const live = liveOfficeConfig({ agents, feed: [] });
+  assert.equal(live.agents.length, 12);
+  assert.deepEqual(live.agents.map(a => a.roomSlot), [...Array(12).keys()]);
+  assert.equal(live.scaling.tier, "campus");
+  assert.equal(live.scaling.placements[11].buildingId, "annex-1");
+  assert.equal(allocateWorkflow(agents).rooms.length, 12);
+  // config: 12 agents, floor strategy -> upper-floor placements with y
+  const cfg = configToOfficeConfig({ company: "X", scaling: { strategy: "floor" },
+    agents: Array.from({ length: 12 }, (_, i) =>
+      ({ id: `c${i}`, name: `C${i}`, role: "dev", task: "t" })) }, null);
+  assert.equal(cfg.agents.length, 12);
+  assert.equal(cfg.scaling.placements[6].floor, 2);
+  assert.equal(cfg.scaling.placements[6].y, 3.6);
+  // placements never overlap (either strategy, up to cap)
+  for (const strategy of ["campus", "floor"])
+    for (const n of [6, 8, 12, 18, 24])
+      assert.deepEqual(scalingAuditIssues(planOffice({ roomsNeeded: n, strategy })), [],
+        `${strategy} ${n}`);
+  // annex route: room corridor -> annex lobby -> courtyard path -> main hall
+  const campus = planOffice({ roomsNeeded: 12 });
+  const annexRoom = campus.placements[11];
+  const route = routeToMainHall(campus, annexRoom);
+  assert.ok(route.some(p => p.z === 13.8), "courtyard path leg");
+  assert.ok(route.some(p => p.x === -25.5), "main entrance leg");
+  assert.deepEqual(route.at(-1), { x: -14, z: 0, y: 0 });
+  assert.deepEqual(routeFromMainHall(campus, annexRoom).at(-1), annexRoom.corridor);
+  const cross = routeBetweenRooms(campus, campus.placements[0], annexRoom);
+  assert.ok(cross.some(p => p.z === 13.8), "main<->annex route uses path");
+  // floor route: stairs down flight by flight, y monotonic on flight
+  const floor = planOffice({ roomsNeeded: 18, strategy: "floor" });
+  const top = floor.placements[17];
+  assert.equal(top.floor, 3);
+  const down = routeToMainHall(floor, top);
+  assert.equal(down.at(-1).y, 0);
+  const flight = stairRoute(2);
+  for (let i = 1; i < flight.length; i++)
+    assert.ok(flight[i].y >= flight[i - 1].y, "stair y rises");
+  assert.equal(flight.at(-1).y, 3.6);
+  // director tour stops carry building/floor placement
+  const stops = tourStops(
+    campus.placements.map((p, i) => ({ id: `s${i}`, project: `p${i}`, roomSlot: i, deskIndex: 0 })),
+    campus.placements);
+  assert.equal(stops.length, 12);
+  assert.ok(stops.some(s => s.buildingId === "annex-1"));
+  // CCTV frame is floor-height aware (packed room on upper floor)
+  const frame = cctvFrame("project", { cx: -18, side: -1, y: 3.6 });
+  assert.equal(frame.pos.y, 6.45); assert.equal(frame.look.y, 4.45);
+  // engine: full builders, animated doors, y movement, dynamic growth
+  const { readFileSync } = await import("node:fs");
+  const engine = readFileSync(new URL("../src/engine.js", import.meta.url), "utf8");
+  for (const m of ["buildAnnexBuilding", "buildUpperFloor", "ensurePlacement",
+    "routeBetweenRooms", "emptyRoomSlots", "EAST_SHIFT", "player.y",
+    "annex-entrance-l", "Stairs \\u2191 Floor"])
+    assert.ok(engine.includes(m), m);
+  assert.doesNotMatch(engine, /secondFloor|floor2Group|campusAnnexes/);
+});
+
+test("floor switch cycles 1 -> 2 -> 1, no both-floors option", async () => {
+  const { floorViewStates, nextFloorView, floorViewLabel, floorVisible } =
+    await import("../src/scaling.js");
+  assert.deepEqual(floorViewStates(2), [1, 2]);
+  assert.deepEqual(floorViewStates(3), [1, 2, 3]);
+  assert.equal(nextFloorView(1, 2), 2);
+  assert.equal(nextFloorView(2, 2), 1);
+  assert.equal(nextFloorView(3, 3), 1);
+  assert.equal(nextFloorView("both", 2), 1); // legacy state -> Floor 1
+  assert.equal(floorViewLabel(1, 2), "Floor 1");
+  assert.equal(floorViewLabel(2, 2), "Floor 2");
+  assert.equal(floorViewLabel("both", 2), "Floor 1");
+  // building layers: selected + packed below visible, above hidden
+  assert.equal(floorVisible(1, 2), false);
+  assert.equal(floorVisible(2, 1), true);
+  assert.equal(floorVisible(2, 2), true);
+  assert.equal(floorVisible(2, 3), false);
+  const { readFileSync } = await import("node:fs");
+  const main = readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
+  assert.match(main, /nextFloorView\(state, maxFloor\)/);
+  assert.match(main, /aria-pressed/);
+  const engine = readFileSync(new URL("../src/engine.js", import.meta.url), "utf8");
+  assert.match(engine, /pl\.floor === state/);
+  assert.match(engine, /one-finger drag PANS the map/);
+  assert.match(engine, /clampTopTarget/);
+});
+
+test("city layout after annex shift: roads/plots/path/parking no overlap, pan reaches annex", async () => {
+  const { planOffice, cityPlanFor, cityAuditIssues } = await import("../src/scaling.js");
+  for (const strategy of ["campus", "floor"])
+    for (const n of [6, 12, 18, 24]) {
+      const plan = planOffice({ roomsNeeded: n, strategy });
+      assert.deepEqual(cityAuditIssues(plan), [], `${strategy} ${n}`);
+      const city = cityPlanFor(plan);
+      assert.ok(city.panBounds.maxX >= city.campusMaxX + 10);
+      assert.ok(city.fitBounds.maxX >= city.campusMaxX);
+      // east road sits beyond the last building with footpath between
+      assert.ok(city.eastRoadX - 1.2 >= city.campusMaxX);
+    }
+  const campus = cityPlanFor(planOffice({ roomsNeeded: 12 }));
+  assert.ok(campus.extraTowers.length >= 2, "neighbours across annex street");
+  assert.ok(campus.roads.find(r => r.n === "south").x2 > campus.eastRoadX);
+});
+
+test("packed floor view: top-open selected floor, covered packed floors below, no flicker blocks", async () => {
+  const { planOffice, floorLayerPlan, renderStabilityIssues, RENDER_STABILITY,
+    cityPlanFor, cityAuditIssues } = await import("../src/scaling.js");
+  // Floor 2: top open, floor 1 covered with packed full-height walls
+  assert.deepEqual(floorLayerPlan(2, 2), [
+    { floor: 1, visible: true, topOpen: false, covered: true, packedWalls: true, wallScale: "full" },
+    { floor: 2, visible: true, topOpen: true, covered: false, packedWalls: false, wallScale: "top" },
+  ]);
+  // Floor 1: open, upper hidden. Floor 3: only floor 3 open, 1-2 packed.
+  assert.equal(floorLayerPlan(1, 2)[0].topOpen, true);
+  assert.equal(floorLayerPlan(1, 2)[1].visible, false);
+  const top = floorLayerPlan(3, 3);
+  assert.deepEqual(top.map(l => l.topOpen), [false, false, true]);
+  assert.deepEqual(top.map(l => l.packedWalls), [true, true, false]);
+  assert.ok(top.every(l => l.visible));
+  // z-separation + stability caps, both strategies, all tiers
+  for (const strategy of ["campus", "floor"])
+    for (const n of [6, 12, 18, 24]) {
+      const plan = planOffice({ roomsNeeded: n, strategy });
+      assert.deepEqual(renderStabilityIssues(plan), [], `${strategy} ${n}`);
+      assert.deepEqual(cityAuditIssues(plan), [], `${strategy} ${n}`);
+      assert.deepEqual(cityPlanFor(plan).unfinishedBlocks, []);
+    }
+  assert.ok(RENDER_STABILITY.maxPixelRatio <= 2);
+  assert.ok(RENDER_STABILITY.minSurfaceGapM >= 0.03);
+  assert.equal(RENDER_STABILITY.unfinishedBlocks, 0);
+  // engine wiring: neighbours never top-scaled, no silhouette blocks,
+  // floor-aware collector, packed slab, glass depthWrite, DPR cap
+  const { readFileSync } = await import("node:fs");
+  const engine = readFileSync(new URL("../src/engine.js", import.meta.url), "utf8");
+  assert.match(engine, /userData\.neighbour = true/);
+  assert.match(engine, /o\.userData\.topKeep \|\| o\.userData\.neighbour/);
+  assert.doesNotMatch(engine, /distant city silhouette|silhouette ring \+ soft/);
+  assert.doesNotMatch(engine, /opacity: 0\.55 \}\),\s*\n?\s*CITY_PLAN\.campusMaxX/);
+  assert.match(engine, /floorLayerPlan\(floorView/);
+  assert.match(engine, /packed roof cover over the meeting wing/);
+  assert.match(engine, /RENDER_STABILITY\.fixedPixelRatio/);
+  assert.match(engine, /webglcontextlost/);
+  assert.doesNotMatch(engine, /devicePixelRatio \|\| 1, 3\)/);
+  // every transparent glass material must not write depth (sorting flicker)
+  for (const m of engine.matchAll(/transparent: true, opacity: 0\.(?:28|32|45|55)[^}]*\}/g))
+    assert.match(m[0], /depthWrite: false/, m[0]);
+});
+
+test("walk player climbs staircase to floor 2/3 and back down", async () => {
+  const { STAIRWELL, stairCentreLane, stairGroundY } =
+    await import("../src/scaling.js");
+  const { readFileSync } = await import("node:fs");
+  // free centre lane must fit the player with room to steer
+  const lane = stairCentreLane();
+  assert.ok(lane.width > 0.6, `stair centre lane ${lane.width}m`);
+  assert.ok(lane.min < STAIRWELL.centerZ && STAIRWELL.centerZ < lane.max);
+  // ramp: monotonic up, flat landing, null outside, stacked flight
+  let prev = -1;
+  for (let x = 11.7; x <= 18.8; x += 0.1) {
+    const y = stairGroundY(x, STAIRWELL.centerZ, prev < 0 ? 0 : prev, 3);
+    assert.ok(y >= prev, `y monotonic at x=${x.toFixed(1)}`);
+    prev = y;
+  }
+  assert.equal(prev, 3.6);
+  assert.equal(stairGroundY(18.5, STAIRWELL.centerZ, 3.6, 3), 3.6); // landing flat
+  assert.equal(stairGroundY(14.7, 0, 0, 3), null);                  // corridor
+  assert.equal(stairGroundY(12.1, STAIRWELL.centerZ, 3.6, 3), 3.6); // flight 2 entry
+  assert.equal(stairGroundY(17.62, STAIRWELL.centerZ, 5.4, 3), 7.2); // mid-flight 2
+  // Simulate axis-separated walk movement (joystick/WASD path) against
+  // the real collider layout: corridor walls, thin south rail, guard.
+  const R = STAIRWELL.playerRadiusM, H = 3.6;
+  const colliders = [];
+  for (const y of [0, H, 2 * H]) { // north corridor wall, door gap at 17.5
+    colliders.push({ minX: -14, maxX: 16.65, minZ: -2.09, maxZ: -1.91, y });
+    colliders.push({ minX: 18.35, maxX: 22, minZ: -2.09, maxZ: -1.91, y });
+    colliders.push({ minX: 12.91, maxX: 13.09, minZ: -12, maxZ: -2, y }); // partition
+  }
+  for (const baseY of [0, H]) {
+    colliders.push({ minX: 12.1, maxX: 17.1, minZ: -0.52, maxZ: -0.44, y: baseY }); // rail
+    colliders.push({ minX: 13.1, maxX: 16.9, minZ: -0.49, maxZ: -0.41, y: baseY + H }); // guard
+  }
+  const player = { x: 11.0, z: 0, y: 0 };
+  const ground = (x, z) => stairGroundY(x, z, player.y, 3) ??
+    Math.round(player.y / H) * H;
+  const collides = (x, z, y) => colliders.some(c =>
+    Math.abs(c.y - y) <= 1.8 && x > c.minX - R && x < c.maxX + R &&
+    z > c.minZ - R && z < c.maxZ + R);
+  const move = (dx, dz) => {
+    const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.05));
+    for (let i = 0; i < steps; i++) {
+      const sx = dx / steps, sz = dz / steps;
+      if (!collides(player.x + sx, player.z, ground(player.x + sx, player.z))) player.x += sx;
+      if (!collides(player.x, player.z + sz, ground(player.x, player.z + sz))) player.z += sz;
+      player.y = ground(player.x, player.z);
+    }
+  };
+  const go = (tx, tz) => { move(tx - player.x, 0); move(0, tz - player.z); };
+  // floor 1 corridor -> enter flight west end -> climb east -> landing
+  go(11.7, STAIRWELL.centerZ); go(17.9, STAIRWELL.centerZ);
+  assert.ok(player.x > 17.6 && player.y === H, `reached floor2 landing ${JSON.stringify(player)}`);
+  go(17.9, 0); go(0, 0); // exit landing, walk floor-2 corridor/rooms side
+  assert.equal(player.y, H); assert.ok(player.x < 0.1);
+  // climb flight 2 via its west entry -> floor 3
+  go(11.7, 0); go(11.7, STAIRWELL.centerZ); go(17.9, STAIRWELL.centerZ);
+  assert.equal(player.y, 2 * H, `reached floor3 ${JSON.stringify(player)}`);
+  // back down flight 2, east along floor 2, down flight 1
+  go(11.7, STAIRWELL.centerZ); go(11.7, 0);
+  assert.equal(player.y, H);
+  go(17.9, 0); go(17.9, STAIRWELL.centerZ); go(11.0, STAIRWELL.centerZ); go(11.0, 0);
+  assert.equal(player.y, 0, `back on floor1 ${JSON.stringify(player)}`);
+  // engine wiring: ground-aware collision, thin colliders, wide flight
+  const engine = readFileSync(new URL("../src/engine.js", import.meta.url), "utf8");
+  assert.match(engine, /stairGroundY\(x, z, player\.y/);
+  assert.match(engine, /addCollider\(14\.6, STAIRWELL\.southRailZ, 5\.0, 0\.08, baseY\)/);
+  assert.doesNotMatch(engine, /addCollider\(15\.1, -0\.95, 6\.6, 0\.25/);
+});
+
+test("flicker deep audit: coplanar layers, monotonic quality, shadow/depth", async () => {
+  const { nearCoplanarPairs, flickerAuditIssues, RENDER_STABILITY, SURFACE_LAYERS } =
+    await import("../src/scaling.js");
+  const { readFileSync } = await import("node:fs");
+  const engine = readFileSync(new URL("../src/engine.js", import.meta.url), "utf8");
+  // every near-coplanar overlapping pair resolved by polygonOffset
+  const pairs = nearCoplanarPairs();
+  assert.ok(pairs.length >= 15, `audit lists pairs: ${pairs.length}`);
+  assert.ok(pairs.every(p => p.resolvedByOffset), JSON.stringify(pairs));
+  assert.deepEqual(flickerAuditIssues(), []);
+  // known exact-coplanar offenders are in the catalogue
+  for (const n of ["roadH", "roadV", "footpathH", "footpathV", "wingFloor", "wingSlab"])
+    assert.ok(SURFACE_LAYERS.some(l => l.n === n), n);
+  // adaptive quality never steps back up; ratio stable across modes
+  assert.equal(RENDER_STABILITY.adaptiveStepUp, false);
+  assert.equal(RENDER_STABILITY.walkPixelRatio, RENDER_STABILITY.maxPixelRatio);
+  assert.doesNotMatch(engine, /currentRatio \+ 0\.25/);
+  assert.doesNotMatch(engine, /step back up on recovery/);
+  // shadow: tight frustum, 1024, tuned bias, every 2nd frame
+  assert.equal(RENDER_STABILITY.shadowMapPx, 1024);
+  assert.ok(RENDER_STABILITY.shadowNormalBias >= 0.04);
+  assert.match(engine, /shadowMap\.autoUpdate = false/);
+  assert.match(engine, /shadowMap\.needsUpdate = true/);
+  assert.doesNotMatch(engine, /shadow\.camera\.right = 190/);
+  // camera depth range sane both modes
+  assert.ok(RENDER_STABILITY.walkFarM / RENDER_STABILITY.walkNearM <= 2000);
+  assert.doesNotMatch(engine, /camera\.far = 420/);
+  // resize guard + debounce; transparent order; dynamic textures
+  assert.match(engine, /lastResizeW/);
+  assert.match(engine, /applyTransparentOrder\(\)/);
+  assert.match(engine, /generateMipmaps = false/);
+  assert.match(engine, /LinearMipmapLinearFilter/);
+  // wing floor/ceiling no longer overlap main floor/ceiling
+  assert.match(engine, /wingFloor = plane\(scene, 5\.6, 4\.6,[^;]*25\.0, 0\.02/);
+  assert.doesNotMatch(engine, /24\.7, 0\.021/);
+  // offset materials actually used for city layers
+  for (const f of ["offsetMat(0xb9b2a2, 2)", "offsetMat(0xb9b2a2, 1)",
+                   "offsetMat(0xf3f4f6, -4)", "offsetMat(0xd8cfc0, -1)"])
+    assert.ok(engine.includes(f), f);
+});
+
+test("annex proper doors, floor-aware talk, second-floor windows", async () => {
+  const { sameFloorProximity, bubbleAudience } =
+    await import("../src/office-life.js");
+  const { planOffice } = await import("../src/scaling.js");
+  // same x/z one floor up: NO talk/greet/bubble through the slab
+  const ground = { x: -19.75, z: 2.6, y: 0 };       // reception desk
+  const upstairs = { x: -19.75, z: 2.6, y: 3.6 };   // same spot, floor 2
+  assert.equal(sameFloorProximity(upstairs, ground, 4.6), false);
+  assert.equal(sameFloorProximity(ground, ground, 4.6), true);
+  assert.equal(sameFloorProximity({ ...ground, y: 1.8 }, ground, 4.6), false,
+    "mid-staircase is neither floor");
+  assert.equal(bubbleAudience(ground, [], upstairs, "walk"), false);
+  assert.equal(bubbleAudience(ground, [upstairs], null, "walk", null,
+    { allowAgents: true }), false);
+  assert.equal(bubbleAudience(ground, [], { x: -18, z: 2.6, y: 0 }, "walk"), true);
+  // annex plan counts entrance pair + lobby pair + room doors
+  const campus = planOffice({ roomsNeeded: 12 });
+  const annex = campus.buildings.find(b => b.kind === "annex");
+  assert.equal(annex.doors, annex.rooms + 4);
+  const { readFileSync } = await import("node:fs");
+  const engine = readFileSync(new URL("../src/engine.js", import.meta.url), "utf8");
+  // annex: lobby-corridor double door, framed entrance, proper room doors
+  for (const m of ["annex-lobby-a", "annex-lobby-b", "annex-entrance-l",
+    "annex-entrance-r", "annex-room-"])
+    assert.ok(engine.includes(m), m);
+  assert.match(engine, /function roomDoor[\s\S]{0,600}animatedDoor\(label, pl\.cx \+ 0\.5/);
+  assert.doesNotMatch(engine, /animatedDoor\(label, pl\.cx \+ 0\.85/);
+  // every proximity path is floor-aware (talk, greet, reception, speech, doors)
+  assert.ok((engine.match(/sameFloorProximity/g) || []).length >= 8);
+  assert.doesNotMatch(engine, /Math\.hypot\(player\.x - wp\.x, player\.z - wp\.z\)/);
+  assert.doesNotMatch(engine, /Math\.hypot\(player\.x - RECEPTIONIST/);
+  // second-floor windows: every upper slot, framed both faces, no
+  // undefined-y topWindow crash, glass depthWrite off via scaleGlassM
+  assert.match(engine, /\[-18, -9\.5, -0\.5, 8\.5, 17\.5\]\.forEach/);
+  assert.doesNotMatch(engine, /topWindow = Math\.round\(y \//);
+  assert.match(engine, /glass\.userData\.topWindow = 1/);
+  assert.match(engine, /0\.34, mat\(TRIM/); // frame spans wall thickness
+  // no both-floors state anywhere in the switch path
+  const scaling = readFileSync(new URL("../src/scaling.js", import.meta.url), "utf8");
+  assert.doesNotMatch(scaling, /"both"\]/);
+  const main = readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
+  assert.doesNotMatch(main, /state === "both"/);
+});
+
+test("second-finger sprint: hold boosts, release normal, no look/pinch", async () => {
+  const { WALK_SPEED, walkSpeedMps, createSecondFingerSprint } =
+    await import("../src/office-life.js");
+  assert.equal(walkSpeedMps(false), 3.1);
+  assert.equal(walkSpeedMps(true), 5.2);
+  assert.ok(WALK_SPEED.sprintMps > WALK_SPEED.normalMps * 1.5);
+  const s = createSecondFingerSprint();
+  // second finger alone (no joystick) never sprints
+  assert.equal(s.sprintStart(2), false); assert.equal(s.active(), false);
+  // joystick finger down, then second finger tap/hold -> sprint
+  s.moveStart(1); assert.equal(s.active(), false);
+  assert.equal(s.sprintStart(2), true); assert.equal(s.active(), true);
+  assert.equal(s.isSprint(2), true); assert.equal(s.isSprint(1), false);
+  // third finger cannot replace the sprint finger
+  assert.equal(s.sprintStart(3), false); assert.equal(s.isSprint(2), true);
+  s.end(3); assert.equal(s.active(), true);
+  // release second finger -> normal speed, joystick keeps walking
+  s.end(2); assert.equal(s.active(), false);
+  // sprint again, then joystick lifts first -> sprint clears too
+  assert.equal(s.sprintStart(4), true); s.end(1);
+  assert.equal(s.active(), false); assert.equal(s.isSprint(4), false);
+  // a look finger already down never converts: sprint needs move first
+  const t = createSecondFingerSprint();
+  assert.equal(t.sprintStart(9), false); t.moveStart(8);
+  assert.equal(t.active(), false);
+  assert.equal(t.sprintStart(10), true); t.reset();
+  assert.equal(t.active(), false);
+  // sprint frame cannot tunnel: dt capped 50ms -> 0.26m, substeps
+  // of <=0.08m against axis-separated collision (stair rail/annex
+  // door/wall all thicker than one substep with player radius)
+  const frame = WALK_SPEED.sprintMps * 0.05;
+  const steps = Math.max(1, Math.ceil(frame / WALK_SPEED.substepM));
+  assert.ok(frame / steps <= WALK_SPEED.substepM);
+  assert.ok(steps >= 4);
+  // engine wiring: sprint finger inert, pinch top-only, Shift desktop
+  const { readFileSync } = await import("node:fs");
+  const engine = readFileSync(new URL("../src/engine.js", import.meta.url), "utf8");
+  assert.match(engine, /sprintTouch\.sprintStart\(e\.pointerId\)/);
+  assert.match(engine, /if \(rec\.sprint \|\| rec\.inert\) return;/);
+  assert.match(engine, /!rec\.sprint && !rec\.inert/);
+  assert.match(engine, /viewMode === 'top' && pointerCount\(\) === 2/);
+  assert.match(engine, /sprintTouch\.active\(\) \|\| !!keys\['shift'\]/);
+  assert.match(engine, /walkSpeedMps\(sprinting\) \* dt/);
+  assert.match(engine, /WALK_SPEED\.substepM/);
+  assert.match(engine, /Hold 2nd finger or Shift to sprint/);
+  const css = readFileSync(new URL("../src/engine.css", import.meta.url), "utf8");
+  assert.match(css, /#joystick\.sprint/);
+});
+
+test("flicker round 3: fixed quality, fixed depth, no stacked uploads", async () => {
+  const { RENDER_STABILITY, flickerAuditIssues } = await import("../src/scaling.js");
+  const { readFileSync } = await import("node:fs");
+  const engine = readFileSync(new URL("../src/engine.js", import.meta.url), "utf8");
+  const r = RENDER_STABILITY;
+  // NO adaptive quality at all; ratio fixed whole session, set once
+  assert.equal(r.adaptiveQuality, false);
+  assert.equal(r.fixedPixelRatio, r.maxPixelRatio);
+  assert.equal(r.minPixelRatio, r.fixedPixelRatio);
+  assert.equal((engine.match(/setPixelRatio/g) || []).length, 1,
+    "setPixelRatio exactly once (init)");
+  assert.doesNotMatch(engine, /slowWindows|lastRatioStep|frameAccum/);
+  // fixed camera depth per mode; near/far never derived from zoom dist
+  assert.ok(r.topFarM / r.topNearM <= 2000);
+  assert.doesNotMatch(engine, /topCam\.dist \+ 220|topCam\.dist \* 0\.05/);
+  assert.match(engine, /camera\.near = RENDER_STABILITY\.topNearM/);
+  // fog finishes inside walk far plane; log depth rejected
+  assert.ok(r.fogFarM <= r.walkFarM);
+  assert.equal(r.logarithmicDepthBuffer, false);
+  assert.match(engine, /logarithmicDepthBuffer: RENDER_STABILITY\.logarithmicDepthBuffer/);
+  assert.match(engine, /alpha: false, stencil: false/);
+  assert.match(engine, /WEBGL_lose_context/);
+  // CCTV readback: slower, smaller, gated in walk, never stacked
+  assert.ok(r.cctvTileSec >= 2 && r.cctvTileWalkSec >= 4);
+  assert.ok(r.cctvTargetW <= 256 && r.cctvTargetH <= 160);
+  assert.match(engine, /cctvWanted/);
+  assert.match(engine, /!didCctvWork && !degraded && gameTimer/);
+  assert.match(engine, /!didCctvWork && !degraded && !isSoftwareGL && screenTimer/);
+  // dynamic texture uploads shrunk
+  assert.match(engine, /bigScreenCanvas\.width = 1024/);
+  assert.match(engine, /gameCanvas\.width = 768/);
+  assert.match(engine, /scrCanvas\.width = Math\.round\(512 \* scrScale\)/);
+  // shadow sampling cheaper; merged buckets frustum-culled
+  assert.equal(r.shadowType, "PCF");
+  assert.match(engine, /THREE\.PCFShadowMap/);
+  assert.doesNotMatch(engine, /PCFSoftShadowMap/);
+  assert.doesNotMatch(engine, /mesh\.frustumCulled = false/);
+  assert.deepEqual(flickerAuditIssues(), []);
+});
+
+test("crash/memory: budget, merge actually runs, staged opening", async () => {
+  const { RENDER_STABILITY, MEMORY_BUDGET, memoryBudgetIssues,
+    memoryEstimate, canvasTexScale, textureLoadScale } =
+    await import("../src/scaling.js");
+  const { readFileSync } = await import("node:fs");
+  const engine = readFileSync(new URL("../src/engine.js", import.meta.url), "utf8");
+  assert.deepEqual(memoryBudgetIssues(), []);
+  assert.ok(RENDER_STABILITY.fixedPixelRatio <= 1.5);
+  assert.ok(RENDER_STABILITY.shadowMapPx <= 1024);
+  assert.ok(RENDER_STABILITY.shadowUpdateEveryFrames >= 2);
+  // no canvas texture may exceed the pixel cap (bookshelf was 1024x2048)
+  for (const [w, h] of [[512, 1024], [1024, 560], [1100, 520], [900, 620]])
+    assert.ok(w * canvasTexScale(w, h) * h * canvasTexScale(w, h) <=
+      MEMORY_BUDGET.maxCanvasTexPixels + 1, `${w}x${h}`);
+  // bigger offices shrink textures automatically
+  assert.equal(textureLoadScale(6, 6), 1);
+  assert.ok(textureLoadScale(24, 72) <= 0.5);
+  const def = memoryEstimate({ rooms: 6, agents: 6 });
+  const max = memoryEstimate({ rooms: 24, agents: 72 });
+  assert.ok(def.staticMB < 64, `default static ${def.staticMB}`);
+  assert.ok(max.totalMB < 128, `max total ${max.totalMB}`);
+  // merge eligibility: emissive-BLACK plain materials must merge
+  // (Lambert defaults emissiveIntensity=1; old test rejected all)
+  assert.match(engine, /emissive\.getHex\(\) !== 0/);
+  assert.doesNotMatch(engine, /!\(o\.material\.emissiveIntensity > 0\.05\)/);
+  assert.match(engine, /mergeCellM/);
+  assert.match(engine, /visRoots\[o\.uuid\]/);
+  assert.match(engine, /geos\.forEach\(function \(g\) \{ g\.dispose\(\); \}\)/);
+  // shared identical textures built once
+  assert.match(engine, /sharedTex\('laptop-kb'/);
+  assert.match(engine, /sharedTex\('books'/);
+  assert.match(engine, /sharedTex\('monitor\|'/);
+  // staged opening: far city/cars reveal over frames, shadow and
+  // CCTV deferred past the opening spike
+  assert.match(engine, /startupReveal/);
+  assert.match(engine, /updateStartupReveal\(frameCount\)/);
+  assert.match(engine, /frameCount >= 24/);
+  assert.match(engine, /camTileTimer = -6/);
+  // crash guard: degraded mode sheds shadow/CCTV/uploads, context
+  // restore reload cannot loop
+  assert.match(engine, /degraded = true/);
+  assert.match(engine, /camRT\.dispose\(\)/);
+  assert.match(engine, /clan3d-ctx-reload/);
+  assert.match(engine, /memoryState: function/);
+});
+
+test("floor-2 stair-side room doors + staircase annex window", async () => {
+  const { planOffice, STAIR_SIDE_ROOMS, STAIRCASE_WINDOW, STAIRWELL } =
+    await import("../src/scaling.js");
+  // both rooms nearest the landing: east pair, north + south
+  assert.deepEqual(STAIR_SIDE_ROOMS,
+    [{ side: -1, cx: 17.5 }, { side: 1, cx: 17.5 }]);
+  for (const s of STAIR_SIDE_ROOMS)
+    assert.ok(Math.abs(s.cx - STAIRWELL.topX) < 0.2,
+      "stair-side room beside the landing");
+  // window in the east staircase/landing wall, facing the annex
+  assert.equal(STAIRCASE_WINDOW.wallX, 22);
+  assert.equal(STAIRCASE_WINDOW.centerZ, 0);
+  assert.equal(STAIRCASE_WINDOW.direction, "east-annex");
+  assert.ok(STAIRCASE_WINDOW.widthM >= 1.2);
+  assert.equal(STAIRCASE_WINDOW.sillM, 1.1);
+  assert.equal(STAIRCASE_WINDOW.headerM, 2.8);
+  // clear of the east room windows (cz +/-7) and inside corridor
+  assert.ok(Math.abs(STAIRCASE_WINDOW.centerZ) +
+    STAIRCASE_WINDOW.widthM / 2 < 2, "window inside corridor wall");
+  // plan counts: stair pair doors even when unoccupied, no double
+  // count when occupied, one staircase window per upper floor
+  const f8 = planOffice({ roomsNeeded: 8, strategy: "floor" });
+  assert.equal(f8.floors, 2);
+  assert.equal(f8.buildings[0].doors, 15 + 2 + 2);
+  assert.equal(f8.buildings[0].windows, 24 + 2 * 2 + 1);
+  const f16 = planOffice({ roomsNeeded: 16, strategy: "floor" });
+  assert.equal(f16.buildings[0].doors, 15 + 10); // stair pair occupied
+  const f24 = planOffice({ roomsNeeded: 24, strategy: "floor" });
+  assert.equal(f24.floors, 3);
+  assert.equal(f24.buildings[0].doors, 15 + 18 + 2); // floor-3 pair unoccupied
+  assert.equal(f24.buildings[0].windows, 24 + 18 * 2 + 2);
+  const { readFileSync } = await import("node:fs");
+  const engine = readFileSync(new URL("../src/engine.js", import.meta.url), "utf8");
+  // engine: door gaps + animated proper doors for unoccupied pair
+  assert.match(engine, /STAIR_SIDE_ROOMS\.filter\(function \(s\) \{ return s\.side === side; \}\)/);
+  assert.match(engine, /centers\.push\(s\.cx\)/);
+  assert.match(engine, /'floor' \+ floor \+ '-stair-room-'/);
+  assert.match(engine, /roomDoor\(\{ cx: s\.cx, side: s\.side, y: Y \}/);
+  // engine: staircase window through the real see-through wall
+  // builder (packed frame, glass depthWrite off, floor-tagged)
+  assert.match(engine, /windowWallZ\(g, -12, 12, STAIRCASE_WINDOW\.wallX, Y,/);
+  assert.match(engine, /\{ cz: STAIRCASE_WINDOW\.centerZ, w: STAIRCASE_WINDOW\.widthM \}/);
+});
+
+test("staircase cam height: walk eye follows steps, CCTV frames flight", async () => {
+  const { STAIRWELL, stairEyeY, staircaseCctvFrame, WALK_EYE_HEIGHT_M, planOffice } =
+    await import("../src/scaling.js");
+  const H = 3.6;
+  // eye rises monotonically with the flight, flat on landing/floors,
+  // never stuck at the middle height
+  let prev = -1, eye = 0;
+  for (let x = 11.7; x <= 18.8; x += 0.1) {
+    eye = stairEyeY(x, STAIRWELL.centerZ, prev < 0 ? 0 : prev - WALK_EYE_HEIGHT_M, 3);
+    assert.ok(eye >= prev, `eye monotonic at x=${x.toFixed(1)}`);
+    prev = eye;
+  }
+  assert.equal(prev, H + WALK_EYE_HEIGHT_M); // landing eye
+  const mid = stairEyeY(14.86, STAIRWELL.centerZ, H / 2, 3);
+  assert.ok(Math.abs(mid - (H / 2 + WALK_EYE_HEIGHT_M)) < 0.05, "mid-flight eye at mid height only there");
+  assert.equal(stairEyeY(0, 0, 0, 3), WALK_EYE_HEIGHT_M);       // floor 1
+  assert.equal(stairEyeY(0, 0, H, 3), H + WALK_EYE_HEIGHT_M);   // floor 2
+  // descending: eye falls monotonically back down
+  prev = Infinity;
+  for (let x = 18.8; x >= 11.7; x -= 0.1) {
+    eye = stairEyeY(x, STAIRWELL.centerZ,
+      prev === Infinity ? H : prev - WALK_EYE_HEIGHT_M, 3);
+    assert.ok(eye <= prev, `eye descending at x=${x.toFixed(1)}`);
+    prev = eye;
+  }
+  assert.equal(prev, WALK_EYE_HEIGHT_M);
+  // staircase CCTV: above landing at upper ceiling height, entry /
+  // mid / landing all inside the vertical FOV and far plane
+  for (const floor of [2, 3]) {
+    const f = staircaseCctvFrame(floor);
+    const Y = (floor - 1) * H;
+    assert.equal(f.pos.y, Y + 2.85);
+    assert.ok(f.pos.x > STAIRWELL.landingMaxX, "cam past landing, looking down flight");
+    const axis = Math.atan2(f.pos.y - f.look.y,
+      Math.hypot(f.pos.x - f.look.x, f.pos.z - f.look.z));
+    for (const [name, pt] of Object.entries(f.covers)) {
+      const ang = Math.atan2(f.pos.y - pt.y,
+        Math.hypot(f.pos.x - pt.x, f.pos.z - pt.z));
+      assert.ok(Math.abs(ang - axis) < (f.fov / 2) * Math.PI / 180,
+        `floor ${floor} ${name} in frame`);
+      assert.ok(Math.hypot(f.pos.x - pt.x, f.pos.y - pt.y, f.pos.z - pt.z) < f.far,
+        `floor ${floor} ${name} inside far plane`);
+    }
+    assert.equal(f.covers.landing.y, Y);
+    assert.equal(f.covers.entry.y, Y - H);
+  }
+  // plan counts corridor + staircase cam per upper floor
+  assert.equal(planOffice({ roomsNeeded: 8, strategy: "floor" }).buildings[0].cctv,
+    13 + 2 + 2);
+  const { readFileSync } = await import("node:fs");
+  const engine = readFileSync(new URL("../src/engine.js", import.meta.url), "utf8");
+  assert.match(engine, /player\.y = playerGroundY\(player\.x, player\.z\);\s*\n\s*var eyeY = stairEyeY/);
+  assert.match(engine, /camera\.position\.set\(player\.x, eyeY, player\.z\)/);
+  assert.doesNotMatch(engine, /\(player\.y \|\| 0\) \+ 1\.62/);
+  assert.match(engine, /staircaseCctvFrame\(cf\)/);
+  assert.match(engine, /'CAM \\u00b7 Staircase Floor ' \+ floor/);
 });

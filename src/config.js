@@ -33,6 +33,17 @@ export function validateConfig(raw) {
       if (a.credits !== undefined && (typeof a.credits !== "number" || a.credits < 0)) errors.push(`agents[${i}].credits must be a non-negative number.`);
     });
   }
+  for (const key of ["assistant", "receptionist"]) {
+    if (raw[key] !== undefined) {
+      if (!raw[key] || typeof raw[key] !== "object") errors.push(`${key} must be an object {name}.`);
+      else if (raw[key].name !== undefined && typeof raw[key].name !== "string") errors.push(`${key}.name must be a string.`);
+    }
+  }
+  if (raw.scaling !== undefined) {
+    if (!raw.scaling || typeof raw.scaling !== "object") errors.push("scaling must be an object {strategy}.");
+    else if (raw.scaling.strategy !== undefined && !["campus", "floor"].includes(raw.scaling.strategy))
+      errors.push('scaling.strategy must be "campus" or "floor".');
+  }
   if (raw.workflow !== undefined && !Array.isArray(raw.workflow)) errors.push("workflow must be an array of stage names.");
   if (errors.length) return { ok: false, errors, config: null };
   return { ok: true, errors: [], config: normaliseConfig(raw) };
@@ -42,6 +53,9 @@ export function normaliseConfig(raw) {
   return {
     company: raw.company || "My Clan",
     owner: { name: raw.owner?.name || "Owner", title: raw.owner?.title || "Founder" },
+    assistant: { name: raw.assistant?.name || "Assistant" },
+    receptionist: { name: raw.receptionist?.name || "Mia" },
+    scaling: { strategy: ["campus", "floor"].includes(raw.scaling?.strategy) ? raw.scaling.strategy : "campus" },
     workflow: Array.isArray(raw.workflow) ? raw.workflow.filter(s => typeof s === "string") : [],
     agents: raw.agents.map((a, i) => ({
       id: a.id,

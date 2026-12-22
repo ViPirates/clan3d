@@ -21,7 +21,7 @@ github.com/ViPirates                          ->  vipirates.github.io/clan3d/ViP
 Two views, both by swap: a **repo URL** opens that project's office
 (rooms from its folders); a **profile URL** (`/owner`) opens the **owner
 office** — all that user/org's public repos in one office, each repo a
-room (6 most recently active rendered, forks/archived deprioritised but
+room (24 most recently active rendered, forks/archived deprioritised but
 never hidden; the Repos panel lists and searches every repo, tap one to
 open its full office). Working/quiet state comes from last-push recency,
 the cabin feed from recent public events, ~4 API requests, session-cached.
@@ -47,9 +47,15 @@ cached for 10 minutes).
 
 ## Smart auto-resizing office
 
-The office grows by need in room pairs (length first, second floor at
-max length, play area when a room is empty at default size), identical
-in every mode. Full standard: [docs/OFFICE-SCALING.md](docs/OFFICE-SCALING.md).
+The office grows by need in room pairs up to 24 rooms: overflow
+projects beyond the default 6 move to a fully furnished annex
+building on a campus (agent rooms only, animated doors, CCTV,
+parking, courtyard path agents walk) by default, or to furnished
+upper floors with a staircase agents climb if config selects that
+strategy; play area when a room is empty at default size. Identical
+in every mode, and live projects build the next annex/floor on
+demand. Full standard:
+[docs/OFFICE-SCALING.md](docs/OFFICE-SCALING.md).
 
 ## Research room behaviour
 
@@ -142,7 +148,7 @@ the right room with the right behaviour. A WebSocket endpoint works as well as S
 ## Features
 
 - The full agent-office experience: 360° top view and first-person walk mode (joystick,
-  drag-look, WASD, collision, doorways), Rooms jump list, tap-an-agent detail and talk
+  drag-look, WASD, hold a second finger or Shift to sprint, collision, doorways), Rooms jump list, tap-an-agent detail and talk
 - Owner cabin with CCTV camera grid big screen (packed-room feeds: camera inside the room,
   opaque walls, clipped far plane — never see-through to the road; tap a feed full-screen),
   credits board (only when real data provides credits) and live updates feed
@@ -163,14 +169,17 @@ the right room with the right behaviour. A WebSocket endpoint works as well as S
 - Agents with realistic working behaviour (eyes on screen, blinking, typing, mouse, coffee,
   stretch), activity actions, permission walk to the owner cabin with decision bubble,
   walk-view greetings and Status?/Any blocker?/Keep going conversations
-- Full-range zoom (whole city to one laptop), full-DPR rendering with adaptive step-down
+- Full-range zoom (whole city to one laptop), fixed stable pixel ratio (no adaptive flashing)
 - Live multi-project workflow: Claude Code hooks adapter, project rooms, team desks,
   subagents beside parents, permission queue at the owner cabin
 - Seat reservation everywhere (gaming sofa/beanbags/second sofa, canteen, research,
   meeting, lobby): agents sit beside each other, overflow canteen -> research -> lobby
   -> waiting queue, never overlapping
-- Interior daylight windows in every room (clear of boards/TVs), walk-view live speech/think
-  bubbles from each agent's real task/activity, and a Director review tour (owner walks every
+- Interior daylight windows in every room (clear of boards/TVs), event-and-proximity speech/think
+  bubbles (gaming invite only when someone is around, receptionist greeting only
+  when someone newly enters reception; coordinating/welcome/task/activity bubbles
+  default hidden, event + proximity only with expiry/cooldown; no constant/rotating bubbles
+  in Top View) from each agent's real task/activity, and a Director review tour (owner walks every
   project room, asks for an update, hears the real status; pauses for permission requests)
 - Live staleness: a working agent silent past the timeout (default 5 min, `?staleMin=` /
   `CLAN3D_STALE_MS`) auto-marks Quiet with "last event Xm ago" — stopped agents never keep

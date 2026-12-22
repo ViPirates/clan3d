@@ -19,7 +19,7 @@ What each deep link does after the office loads:
 
 | Swapped path | Behaviour |
 |---|---|
-| `/owner` | **Owner office**: all that user/org's public repos in one office, each repo a room (6 most recently active rendered; Repos panel lists/searches all, tap to open that repo's office). ~4 API requests, session-cached; private repos only with the owner's own token |
+| `/owner` | **Owner office**: all that user/org's public repos in one office, each repo a room (24 most recently active rendered; Repos panel lists/searches all, tap to open that repo's office). ~4 API requests, session-cached; private repos only with the owner's own token |
 | `/owner/repo` | Scan the default branch, build the office |
 | `/owner/repo/tree/<branch>/<folder>` | Scan **that branch**; Files explorer opens filtered to the folder, its room named |
 | `/owner/repo/blob/<branch>/<file>` | Scan that branch; Files explorer opens focused/highlighted on the file and its office room |

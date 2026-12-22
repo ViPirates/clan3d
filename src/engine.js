@@ -3,10 +3,10 @@
 // from the CFG object passed to startOffice() (see src/office-config.js).
 // No personal names, projects, private tasks or credit numbers are baked in.
 import { createSeatAllocator, SEAT_CATALOGUE, WAITING_SPOTS } from './seats.js';
-import { planOffice } from './scaling.js';
-import { speechLines, tourReply, tourStops, cctvFrame, controllerVisible, reviewLines, createActivityScheduler, withCctvUnitsHidden, followCamPose, clampFollowPos, createDoorState,
+import { planOffice, routeToMainHall, routeFromMainHall, routeBetweenRooms, SCALING as SCALING_STD, cityPlanFor, floorVisible, floorViewLabel, floorLayerPlan, RENDER_STABILITY, STAIRWELL, STAIR_SIDE_ROOMS, STAIRCASE_WINDOW, stairGroundY, stairEyeY, staircaseCctvFrame, nearCoplanarPairs, flickerAuditIssues, canvasTexScale, MEMORY_BUDGET, memoryEstimate, textureLoadScale } from './scaling.js';
+import { speechLines, createBubbleGate, bubbleAudience, sameFloorProximity, edgeEntered, BUBBLE_RULES, tourReply, tourStops, cctvFrame, controllerVisible, reviewLines, createActivityScheduler, withCctvUnitsHidden, followCamPose, clampFollowPos, createDoorState,
   TOP_WALL_HEIGHT, TOP_DOOR_HEIGHT, DOOR_PANEL_HEIGHT, receptionGreetings, RECEPTIONIST, WINDOW_OPENINGS, WALL_LINES, planResearchVisit, RESEARCH_SPOTS, researchBubble,
-  BOOKSHELF, BOOK_PAGE, bookPageFlipAngle, researchShelfYaw } from './office-life.js';
+  BOOKSHELF, BOOK_PAGE, bookPageFlipAngle, researchShelfYaw, WALK_SPEED, walkSpeedMps, createSecondFingerSprint } from './office-life.js';
 const THREE = window.THREE;
 export function startOffice(CFG) {
   'use strict';
@@ -25,13 +25,20 @@ export function startOffice(CFG) {
   var OWNER_OFFICE_LABEL = OWNER.name + "'s Office";
   function fmtCredits(n) { return n == null ? '\u2014' : (n / 1000000).toFixed(2) + 'M'; }
   function exactCredits(n) { return n == null ? '\u2014' : n.toLocaleString('en-US'); }
-  var SLOTS = [{ side: -1, cx: -9.5 }, { side: -1, cx: -0.5 }, { side: -1, cx: 8.5 },
-               { side: -1, cx: 17.5 }, { side: 1, cx: -9.5 }, { side: 1, cx: -0.5 }];
+  /* Scaling plan decides every room placement: main 6, then annex
+     building rooms (campus) or upper-floor rooms (floor strategy). */
+  var SCALING = CFG.scaling || planOffice({ roomsNeeded: CFG.agents.length, agents: CFG.agents.length });
+  var SLOTS = SCALING.placements;
+  var TEX_LOAD_SCALE = textureLoadScale(SLOTS.length, CFG.agents.length);
   /* One room per project slot; several agents may share a room at
      separate desks (deskIndex 0 = main desk, 1/2 = team desks). */
-  var AGENTS = CFG.agents.slice(0, 18).map(function (a, i) {
-    var slot = a.roomSlot != null ? a.roomSlot : Math.min(i, 5);
-    return Object.assign({}, a, SLOTS[slot], { roomSlot: slot, deskIndex: a.deskIndex || 0 });
+  var AGENTS = CFG.agents.slice(0, 72).map(function (a, i) {
+    var slot = a.roomSlot != null ? a.roomSlot : Math.min(i, SLOTS.length - 1);
+    slot = Math.max(0, Math.min(slot, SLOTS.length - 1));
+    var pl = SLOTS[slot];
+    return Object.assign({}, a, { cx: pl.cx, side: pl.side, y: pl.y,
+      buildingId: pl.buildingId, floor: pl.floor, placement: pl,
+      roomSlot: slot, deskIndex: a.deskIndex || 0 });
   });
   var OWNER_OFFICE = { cx: 17.5, side: 1, accent: '#b8860b', accentHex: 0xb8860b };
   var LOUNGE = { cx: 8.5, side: 1 };
@@ -77,12 +84,11 @@ export function startOffice(CFG) {
   var followCam = { active: false, pos: null, look: null,
     yawOffset: 0, pitchOffset: 0, roomsVisited: [] };
   var permissionWalks = [];
-  var SCALING = CFG.scaling || planOffice({ roomsNeeded: AGENTS.length, agents: AGENTS.length });
   var occupiedSlots = {};
   AGENTS.forEach(function (a) { occupiedSlots[a.roomSlot] = true; });
   var PLAY_SLOT = null;
   if (SCALING.playArea) {
-    for (var psi = 0; psi < SLOTS.length; psi++)
+    for (var psi = 0; psi < 6; psi++)
       if (!occupiedSlots[psi]) { PLAY_SLOT = psi; break; }
   }
   var playSeats = [];
@@ -114,59 +120,107 @@ export function startOffice(CFG) {
     var rendererName = dbg ? String(probeCtx.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : '';
     isSoftwareGL = /swiftshader|llvmpipe|software/i.test(rendererName) ||
       (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 2);
+    /* Release the probe context: iOS caps live WebGL contexts and
+       an orphaned one holds GPU memory for the whole session. */
+    var lose = probeCtx && probeCtx.getExtension('WEBGL_lose_context');
+    if (lose) lose.loseContext();
   } catch (e) { isSoftwareGL = false; }
-  var renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: !isSoftwareGL, powerPreference: 'high-performance' });
+  /* alpha/stencil off: unused buffers still cost tile-GPU bandwidth
+     and compositing on iPhone. Log depth deliberately NOT used
+     (see RENDER_STABILITY.logarithmicDepthBuffer). */
+  var renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: !isSoftwareGL,
+    alpha: false, stencil: false, depth: true, preserveDrawingBuffer: false,
+    logarithmicDepthBuffer: RENDER_STABILITY.logarithmicDepthBuffer,
+    powerPreference: 'high-performance' });
   /* Real GPU: full device pixel ratio up to 3x. Software renderer (audit):
      0.85x so labels stay legible instead of heavily pixelated. */
-  var nativeRatio = isSoftwareGL
+  /* FIXED ratio, set once, never changed again (no adaptive step
+     down/up: every change reallocates the drawing buffer = flash
+     frame). Software renderer keeps its tiny fixed ratio. */
+  var currentRatio = isSoftwareGL
     ? Math.max(0.25, Math.min(0.85, Math.sqrt(70000 / (window.innerWidth * window.innerHeight))))
-    : Math.min(window.devicePixelRatio || 1, 3);
-  var currentRatio = nativeRatio;
+    : Math.min(window.devicePixelRatio || 1, RENDER_STABILITY.fixedPixelRatio);
   renderer.setPixelRatio(currentRatio);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.12;
+  canvas.addEventListener('webglcontextlost', function (e) {
+    e.preventDefault(); /* allow restore instead of a dead frozen canvas */
+    var eb = document.getElementById('errBox');
+    if (eb) { eb.style.display = 'block'; eb.textContent = 'Graphics paused by the browser \u2014 restoring\u2026'; }
+  });
+  canvas.addEventListener('webglcontextrestored', function () {
+    /* Reload once to rebuild GPU resources; guard against a
+       crash/reload loop eating the tab on a struggling device. */
+    try {
+      var last = Number(sessionStorage.getItem('clan3d-ctx-reload') || 0);
+      if (Date.now() - last < 30000) return;
+      sessionStorage.setItem('clan3d-ctx-reload', String(Date.now()));
+    } catch (e) { /* storage blocked: still reload once below */ }
+    window.location.reload();
+  });
 
   var scene = new THREE.Scene();
   scene.background = new THREE.Color(0xbfd4e6);
-  scene.fog = new THREE.Fog(0xd7e4ee, 110, 260);
-  var camera = new THREE.PerspectiveCamera(68, 1, 0.08, 420);
+  scene.fog = new THREE.Fog(0xd7e4ee, RENDER_STABILITY.fogNearM, RENDER_STABILITY.fogFarM);
+  var camera = new THREE.PerspectiveCamera(68, 1, RENDER_STABILITY.walkNearM, RENDER_STABILITY.walkFarM);
 
   var skyDome = new THREE.Mesh(new THREE.SphereGeometry(170, 24, 12), new THREE.ShaderMaterial({
-    side: THREE.BackSide, depthWrite: false,
+    side: THREE.BackSide, depthWrite: false, depthTest: false,
     uniforms: { top: { value: new THREE.Color(0x8fb8dd) }, bottom: { value: new THREE.Color(0xe8eef2) } },
     vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
     fragmentShader: 'uniform vec3 top; uniform vec3 bottom; varying vec3 vP; void main(){ float h = clamp(normalize(vP).y * 1.6 + 0.25, 0.0, 1.0); gl_FragColor = vec4(mix(bottom, top, h), 1.0); }'
   }));
-  if (!isSoftwareGL) scene.add(skyDome);
+  skyDome.renderOrder = -10; if (!isSoftwareGL) scene.add(skyDome);
   scene.add(new THREE.HemisphereLight(0xffffff, 0x9a8a76, 1.05));
   scene.add(new THREE.AmbientLight(0xffffff, 0.38));
   var sun = new THREE.DirectionalLight(0xfff2dd, 0.85);
   sun.position.set(34, 48, 20);
   if (!isSoftwareGL) {
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap; /* cheaper taps than PCFSoft over huge receivers */
     sun.castShadow = true;
-    sun.shadow.mapSize.set(window.innerWidth < 700 ? 1024 : 2048,
-      window.innerWidth < 700 ? 1024 : 2048);
-    sun.shadow.camera.left = -62; sun.shadow.camera.right = 62;
-    sun.shadow.camera.top = 62; sun.shadow.camera.bottom = -62;
-    sun.shadow.camera.near = 5; sun.shadow.camera.far = 140;
-    sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
+    sun.shadow.mapSize.set(RENDER_STABILITY.shadowMapPx, RENDER_STABILITY.shadowMapPx);
+    /* Campus-tight frustum: was 280x124m at 1024px (27cm texels,
+       normalBias 0.03) = shadow acne shimmering on ground/merged
+       props whenever the camera moved. */
+    var shadowEast = (SCALING.campus ? SCALING.campus.bounds.maxX : 28) + 18;
+    sun.shadow.camera.left = -72; sun.shadow.camera.right = shadowEast;
+    sun.shadow.camera.top = 52; sun.shadow.camera.bottom = -52;
+    sun.shadow.camera.near = 5; sun.shadow.camera.far = 160;
+    sun.shadow.bias = RENDER_STABILITY.shadowBias;
+    sun.shadow.normalBias = RENDER_STABILITY.shadowNormalBias;
+    sun.shadow.radius = RENDER_STABILITY.shadowRadius;
+    /* Shadow map renders once per main frame only (flag set right
+       before the main render). CCTV tile renders reuse it instead of
+       re-rendering shadows with packed walls then back (flicker+cost). */
+    renderer.shadowMap.autoUpdate = false;
   }
   scene.add(sun);
   scene.add(sun.target);
 
   /* ================= Helpers ================= */
   var colliders = []; // {minX,maxX,minZ,maxZ}
-  function addCollider(cx, cz, w, d) {
-    colliders.push({ minX: cx - w / 2, maxX: cx + w / 2, minZ: cz - d / 2, maxZ: cz + d / 2 });
+  function addCollider(cx, cz, w, d, y) {
+    colliders.push({ minX: cx - w / 2, maxX: cx + w / 2, minZ: cz - d / 2, maxZ: cz + d / 2, y: y || 0 });
   }
   var matCache = {};
   function mat(color, rough, metal) {
     var key = color + '|' + (rough == null ? 0.8 : rough) + '|' + (metal || 0);
     if (!matCache[key]) matCache[key] = new THREE.MeshLambertMaterial({ color: color });
     return matCache[key];
+  }
+  /* Layered ground/city surfaces: distinct polygonOffset per layer so
+     overlapping coplanar tops (road junctions, footpath corners,
+     markings over footpaths) have a deterministic depth winner
+     instead of z-fighting. Catalogue: SURFACE_LAYERS in scaling.js. */
+  var offsetMatCache = {};
+  function offsetMat(color, factor) {
+    var key = color + '|' + factor;
+    if (!offsetMatCache[key]) offsetMatCache[key] = new THREE.MeshLambertMaterial({
+      color: color, polygonOffset: true,
+      polygonOffsetFactor: factor, polygonOffsetUnits: factor });
+    return offsetMatCache[key];
   }
   var geoCache = {};
   function cachedGeo(key, make) {
@@ -204,14 +258,33 @@ export function startOffice(CFG) {
     /* Crisp but memory-safe: large sign/board textures stay 1x (already >=900px
        wide, far above their on-screen size); small ones get 2x. The old 2-3x
        on every canvas pushed iPhone texture memory into tab-crash territory. */
-    var scale = isSoftwareGL ? 1 : (w <= 560 ? 2 : 1);
+    var scale = canvasTexScale(w, h) * TEX_LOAD_SCALE * (isSoftwareGL ? 0.7 : 1);
     var c = document.createElement('canvas'); c.width = w * scale; c.height = h * scale;
     var ctx = c.getContext('2d');
     ctx.scale(scale, scale);
     draw(ctx, w, h);
     var t = new THREE.CanvasTexture(c);
     t.colorSpace = THREE.SRGBColorSpace;
-    t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    t.generateMipmaps = true;
+    t.minFilter = THREE.LinearMipmapLinearFilter;
+    t.magFilter = THREE.LinearFilter;
+    t.anisotropy = Math.min(RENDER_STABILITY.maxAnisotropy, renderer.capabilities.getMaxAnisotropy());
+    return t;
+  }
+  /* Identical textures (keyboards, books, per-room monitors) are
+     built once and shared: every duplicate was a full GPU upload. */
+  var sharedTexCache = {};
+  function sharedTex(key, w, h, draw) {
+    if (!sharedTexCache[key]) sharedTexCache[key] = canvasTex(w, h, draw);
+    return sharedTexCache[key];
+  }
+  /* Frequently redrawn canvas textures: no mipmap regeneration on
+     every needsUpdate (shimmer + upload cost); linear filtering. */
+  function dynTex(t) {
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.generateMipmaps = false;
+    t.minFilter = THREE.LinearFilter; t.magFilter = THREE.LinearFilter;
+    t.anisotropy = Math.min(RENDER_STABILITY.maxAnisotropy, renderer.capabilities.getMaxAnisotropy());
     return t;
   }
   function plane(parent, w, h, material, x, y, z, ry, rx) {
@@ -222,7 +295,8 @@ export function startOffice(CFG) {
     parent.add(m); return m;
   }
   function texMat(tex, emissive) {
-    return new THREE.MeshLambertMaterial({ map: tex,
+    return new THREE.MeshLambertMaterial({ map: tex, polygonOffset: true,
+      polygonOffsetFactor: -2, polygonOffsetUnits: -2,
       emissive: 0xffffff, emissiveMap: emissive ? tex : null, emissiveIntensity: emissive ? 0.55 : 0 });
   }
   function wrapText(ctx, text, x, y, maxW, lineH, maxLines) {
@@ -262,25 +336,27 @@ export function startOffice(CFG) {
     }
   });
   floorTex.wrapS = floorTex.wrapT = THREE.RepeatWrapping; floorTex.repeat.set(22, 12);
-  var ground = plane(scene, 280, 280, mat(0x8fa583, 1), 0, -0.30, 0, 0, -Math.PI / 2);
+  var ground = plane(scene, 460, 320, offsetMat(0x8fa583, 6), 40, -0.30, 0, 0, -Math.PI / 2);
   ground.receiveShadow = true;
   ground.userData.topKeep = true;
-  box(scene, 46.6, 0.2, 26.6, mat(0xd8d2c4, 0.95), 0, -0.1, 0); /* dollhouse slab */
-  box(scene, 6.0, 0.2, 5.0, mat(0xd8d2c4, 0.95), 24.7, -0.1, 0); /* meeting wing slab */
+  box(scene, 46.6, 0.2, 26.6, offsetMat(0xd8d2c4, 3), 0, -0.1, 0); /* dollhouse slab */
+  box(scene, 6.0, 0.2, 5.0, offsetMat(0xd8d2c4, 2), 24.7, -0.1, 0); /* wing slab: top coplanar with main slab in overlap */
   var slabShadow = plane(scene, 49, 29, new THREE.MeshBasicMaterial({ color: 0x3f4a3a, transparent: true, opacity: 0.18, depthWrite: false }), 1.6, -0.27, 1.6, 0, -Math.PI / 2);
   slabShadow.userData.topKeep = true;
   var floor = plane(scene, 44.4, 24.4, new THREE.MeshLambertMaterial({ map: floorTex, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), 0, 0.02, 0, 0, -Math.PI / 2);
   floor.receiveShadow = false;
   /* meeting wing floor (office lengthened east at hallway end) */
-  var wingFloor = plane(scene, 5.6, 4.6, new THREE.MeshLambertMaterial({ map: floorTex, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), 24.7, 0.021, 0, 0, -Math.PI / 2);
+  /* x[22.2,27.8]: was centred 24.7, overlapping main floor by 0.3m
+     with only 0.001m height difference = z-fight strip. */
+  var wingFloor = plane(scene, 5.6, 4.6, new THREE.MeshLambertMaterial({ map: floorTex, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), 25.0, 0.02, 0, 0, -Math.PI / 2);
   wingFloor.receiveShadow = false;
 
-  var ceil = plane(scene, 44.4, 24.4, mat(0xf7f5f0, 0.95), 0, 3.4, 0, 0, Math.PI / 2);
-  plane(scene, 5.6, 4.6, mat(0xf7f5f0, 0.95), 24.7, 3.4, 0, 0, Math.PI / 2); /* meeting wing ceiling */
+  var ceil = plane(scene, 44.4, 24.4, mat(0xf7f5f0, 0.95), 0, RENDER_STABILITY.ceilingYM, 0, 0, Math.PI / 2); /* >=0.06m below slab underside: no z-fight */
+  plane(scene, 5.6, 4.6, mat(0xf7f5f0, 0.95), 25.0, RENDER_STABILITY.ceilingYM, 0, 0, Math.PI / 2); /* wing ceiling, no overlap with main ceiling */
   /* ceiling light panels */
   var lightPanelMat = new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0xfff6e0, emissiveIntensity: 1.6 });
   function lightPanel(x, z, w, d) {
-    box(scene, w, 0.05, d, lightPanelMat, x, 3.37, z);
+    box(scene, w, 0.05, d, lightPanelMat, x, RENDER_STABILITY.ceilingYM - 0.04, z);
   }
   [-9.5, -0.5, 8.5, 17.5].forEach(function (cx) { lightPanel(cx - 2.2, -7, 2.2, 0.7); lightPanel(cx + 2.2, -7, 2.2, 0.7);
                                        lightPanel(cx - 2.2, 7, 2.2, 0.7); lightPanel(cx + 2.2, 7, 2.2, 0.7); });
@@ -302,8 +378,8 @@ export function startOffice(CFG) {
     box(scene, w, H, d, mat(color || WALL, 0.92), x, H / 2, z).userData.wallKind = kind || 'partition';
     addCollider(x, z, w, d);
     /* skirting */
-    if (w > d) box(scene, w, 0.12, d + 0.03, mat(TRIM, 0.6), x, 0.06, z);
-    else box(scene, w + 0.03, 0.12, d, mat(TRIM, 0.6), x, 0.06, z);
+    if (w > d) box(scene, w, 0.12, d + 0.1, mat(TRIM, 0.6), x, 0.06, z);
+    else box(scene, w + 0.1, 0.12, d, mat(TRIM, 0.6), x, 0.06, z);
   }
   function lintel(x, z, w, d) { box(scene, w, H - 2.42, d, mat(WALL, 0.92), x, 2.42 + (H - 2.42) / 2, z); }
   /* ===== Real see-through windows =====
@@ -332,7 +408,7 @@ export function startOffice(CFG) {
     box(g, 0.055, o.h, 0.06, fm, 0, o.y, 0).userData.topKeep = true;
     box(g, o.w, 0.055, 0.06, fm, 0, o.y, 0).userData.topKeep = true;
     var glass = plane(g, o.w, o.h, realGlassMat, 0, o.y, 0);
-    glass.userData.topKeep = true; glass.renderOrder = 4;
+    glass.userData.topWindow = 1; glass.renderOrder = 4;
     /* subtle reflection streak, still see-through */
     var streak = plane(g, o.w * 0.32, o.h * 0.92,
       new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.07, depthWrite: false, side: THREE.DoubleSide }),
@@ -440,9 +516,9 @@ export function startOffice(CFG) {
        exterior frame/opening exactly matches interior centre/size. */
     function facadeWall(wallName, from, to, extraGaps) {
       var line = WALL_LINES[wallName];
-      var out = wallName === 'north' || wallName === 'meetingNorth' ? -0.12
-        : wallName === 'south' || wallName === 'meetingSouth' ? 0.12
-        : wallName === 'meetingEast' ? 0.12 : -0.12;
+      var out = wallName === 'north' || wallName === 'meetingNorth' ? -0.16
+        : wallName === 'south' || wallName === 'meetingSouth' ? 0.16
+        : wallName === 'meetingEast' ? 0.16 : -0.16;
       var ry = wallName === 'north' || wallName === 'meetingNorth' ? Math.PI
         : wallName === 'south' || wallName === 'meetingSouth' ? 0
         : wallName === 'meetingEast' ? Math.PI / 2 : -Math.PI / 2;
@@ -492,12 +568,12 @@ export function startOffice(CFG) {
   function animatedDoor(name, hingeX, hingeZ, width, openAngle, color, opts) {
     opts = opts || {};
     var pivot = new THREE.Group();
-    pivot.position.set(hingeX, 0, hingeZ);
+    pivot.position.set(hingeX, opts.y || 0, hingeZ);
     pivot.rotation.y = opts.baseRy || 0;
     pivot.userData.dynamic = true; /* never merged / top-scaled as wall */
     scene.add(pivot);
     var panel = opts.glass
-      ? rbox(pivot, width, 2.42, 0.05, 0.02, new THREE.MeshLambertMaterial({ color: 0x9fc8e0, transparent: true, opacity: 0.45 }), -width / 2, 1.21, 0)
+      ? rbox(pivot, width, 2.42, 0.05, 0.02, new THREE.MeshLambertMaterial({ color: 0x9fc8e0, transparent: true, opacity: 0.45, depthWrite: false }), -width / 2, 1.21, 0)
       : rbox(pivot, width, 2.42, 0.06, 0.02, mat(color || OAK, 0.55), -width / 2, 1.21, 0);
     if (opts.glass) { /* premium glass leaf: slim dark frame rails */
       box(pivot, width, 0.09, 0.07, mat(TRIM, 0.45, 0.4), -width / 2, 2.38, 0).userData.topKeep = true;
@@ -509,21 +585,22 @@ export function startOffice(CFG) {
     /* inset panel + narrow glass strip + handle, both faces */
     [-1, 1].forEach(function (sideSign) {
       box(pivot, width - 0.24, 1.9, 0.02, mat(OAK_DARK, 0.6), -width / 2, 1.18, sideSign * 0.04).userData.topKeep = true;
-      box(pivot, 0.16, 1.5, 0.02, new THREE.MeshLambertMaterial({ color: 0xbfe0f2, transparent: true, opacity: 0.55 }),
+      box(pivot, 0.16, 1.5, 0.02, new THREE.MeshLambertMaterial({ color: 0xbfe0f2, transparent: true, opacity: 0.55, depthWrite: false }),
         -width + 0.22, 1.45, sideSign * 0.045).userData.topKeep = true;
       var handle = cyl(pivot, 0.022, 0.022, 0.34, mat(STEEL, 0.35, 0.7), -width + 0.13, 1.05, sideSign * 0.09);
       handle.userData.topKeep = true;
     });
     /* frame posts + header around the opening */
     if (!opts.baseRy) {
-      box(scene, 0.1, 2.5, 0.14, mat(TRIM, 0.45, 0.4), hingeX + 0.03, 1.25, hingeZ).userData.topKeep = true;
-      box(scene, 0.1, 2.5, 0.14, mat(TRIM, 0.45, 0.4), hingeX - width - 0.03, 1.25, hingeZ).userData.topKeep = true;
-      box(scene, width + 0.16, 0.12, 0.14, mat(TRIM, 0.45, 0.4), hingeX - width / 2, 2.48, hingeZ).userData.topKeep = true;
+      var dy = opts.y || 0;
+      box(scene, 0.1, 2.5, 0.14, mat(TRIM, 0.45, 0.4), hingeX + 0.03, dy + 1.25, hingeZ).userData.topKeep = true;
+      box(scene, 0.1, 2.5, 0.14, mat(TRIM, 0.45, 0.4), hingeX - width - 0.03, dy + 1.25, hingeZ).userData.topKeep = true;
+      box(scene, width + 0.16, 0.12, 0.14, mat(TRIM, 0.45, 0.4), hingeX - width / 2, dy + 2.48, hingeZ).userData.topKeep = true;
     }
     var door = { name: name, pivot: pivot, baseRy: opts.baseRy || 0,
       cx: opts.cx != null ? opts.cx : hingeX - width / 2,
       z: opts.cz != null ? opts.cz : hingeZ,
-      trigger: opts.trigger || 1.15,
+      trigger: opts.trigger || 1.15, y: opts.y || 0,
       machine: createDoorState({ openAngle: openAngle }) };
     animatedDoors.push(door);
     return door;
@@ -532,12 +609,13 @@ export function startOffice(CFG) {
     if (!animatedDoors.length) return;
     var points = [];
     animatedAgents.forEach(function (an) { points.push(agentWorldPos(an)); });
-    if (viewMode === 'walk') points.push({ x: player.x, z: player.z });
+    if (viewMode === 'walk') points.push({ x: player.x, z: player.z, y: player.y || 0 });
     animatedDoors.forEach(function (door) {
       var near = points.some(function (pt) {
         /* 1.15m: approach lane/doorway trigger it, but the nearest
            meeting chair (1.35m from door centre) must not hold it open */
-        return Math.hypot(pt.x - door.cx, pt.z - door.z) < door.trigger;
+        return sameFloorProximity(pt, { x: door.cx, z: door.z, y: door.y || 0 },
+          door.trigger);
       });
       var res = door.machine.step(dt, near);
       door.pivot.rotation.y = door.baseRy + res.angle;
@@ -578,7 +656,7 @@ export function startOffice(CFG) {
     var g = new THREE.Group(); g.position.set(x, y, z); g.rotation.y = ry; parent.add(g);
     var cy = wallMount ? 0 : 0.5; /* screen centre height above desk */
     rbox(g, 0.68, 0.43, 0.04, 0.015, mat(0x14171c, 0.4, 0.3), 0, cy, 0);
-    var tex = canvasTex(384, 240, function (ctx, w, h) {
+    var tex = sharedTex('monitor|' + label + '|' + accentCss, 384, 240, function (ctx, w, h) {
       ctx.fillStyle = '#10151d'; ctx.fillRect(0, 0, w, h);
       ctx.fillStyle = accentCss; ctx.fillRect(0, 0, w, 34);
       ctx.fillStyle = '#ffffff'; ctx.font = '700 17px Arial'; ctx.fillText(label, 14, 23);
@@ -646,7 +724,7 @@ export function startOffice(CFG) {
     var g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = ry; parent.add(g);
     box(g, BOOKSHELF.width, BOOKSHELF.height, BOOKSHELF.depth,
       mat(0x3a3f47, 0.7), 0, BOOKSHELF.height / 2, 0);
-    var booksTex = canvasTex(512, 1024, function (ctx, w, h) {
+    var booksTex = sharedTex('books', 512, 1024, function (ctx, w, h) {
       ctx.fillStyle = '#2c3038'; ctx.fillRect(0, 0, w, h);
       var cols = ['#b91c1c', '#1d4ed8', '#15803d', '#b45309', '#6d28d9', '#0e7c86', '#f5b93f', '#e5e7eb', '#374151'];
       var rowH = (h - 48) / BOOKSHELF.rows;
@@ -884,7 +962,7 @@ export function startOffice(CFG) {
   function laptop(parent, x, y, z, ry, accentCss, label, dim, theme) {
     var g = new THREE.Group(); g.position.set(x, y, z); g.rotation.y = ry; g.userData.dynamic = true; parent.add(g);
     rbox(g, 0.64, 0.035, 0.44, 0.012, mat(0x2a2f38, 0.45, 0.4), 0, 0.018, 0);
-    var kbTex = canvasTex(256, 160, function (ctx, w, h) {
+    var kbTex = sharedTex('laptop-kb', 256, 160, function (ctx, w, h) {
       ctx.fillStyle = '#1b1f27'; ctx.fillRect(0, 0, w, h);
       ctx.fillStyle = '#39414f';
       for (var r = 0; r < 4; r++) for (var c = 0; c < 11; c++) ctx.fillRect(14 + c * 21, 12 + r * 22, 16, 15);
@@ -897,14 +975,16 @@ export function startOffice(CFG) {
     var screenG = new THREE.Group(); screenG.position.set(0, 0.03, -0.21); screenG.rotation.x = -0.24; g.add(screenG);
     rbox(screenG, 0.64, 0.44, 0.028, 0.012, mat(0x14171c, 0.4, 0.3), 0, 0.22, 0);
     var scrCanvas = document.createElement('canvas');
-    scrCanvas.width = 512; scrCanvas.height = 340;
-    var rec = { ctx: scrCanvas.getContext('2d'), label: label, accent: accentCss, dim: dim,
+    var scrScale = AGENTS.length > 18 ? 0.5 : 0.75;
+    scrCanvas.width = Math.round(512 * scrScale);
+    scrCanvas.height = Math.round(340 * scrScale);
+    var scrCtx = scrCanvas.getContext('2d'); scrCtx.scale(scrScale, scrScale);
+    var rec = { ctx: scrCtx, label: label, accent: accentCss, dim: dim,
       theme: theme || 'code', status: SCREEN_STATUS[theme] || (dim ? 'Quiet' : 'Working'),
       seed: label.length * 53 + 17 };
     drawLaptopScreen(rec, 0);
-    var scrTex = new THREE.CanvasTexture(scrCanvas);
-    scrTex.colorSpace = THREE.SRGBColorSpace;
-    scrTex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    var scrTex = dynTex(new THREE.CanvasTexture(scrCanvas));
+    scrTex.anisotropy = Math.min(RENDER_STABILITY.maxAnisotropy, renderer.capabilities.getMaxAnisotropy());
     rec.tex = scrTex;
     if (!dim && theme) laptopScreens.push(rec);
     var scrMat = new THREE.MeshLambertMaterial({ map: scrTex, emissive: 0xffffff,
@@ -943,11 +1023,23 @@ export function startOffice(CFG) {
     }
     return g;
   }
-  var CAMERA_NAMES = AGENTS.filter(function (a) { return !a.deskIndex; }).map(function (a) { return a.project; }).concat([OWNER_OFFICE_LABEL, 'Rest Room',
-    'Canteen', 'Research Room', 'Lobby', 'Hallway']);
+  var CAMERA_NAMES = AGENTS.filter(function (a) { return !a.deskIndex; })
+    .map(function (a) { return a.project; })
+    .concat(SLOTS.filter(function (pl, slot) { return emptyRoomSlots[slot]; })
+      .map(function (pl) {
+        return (pl.buildingId === 'main' ? 'Floor ' + pl.floor : 'Annex') +
+          ' Room ' + (pl.index - 5);
+      }))
+    .concat(SCALING.buildings.slice(1).map(function (bld, bi) {
+      return 'Annex ' + (bi + 1) + ' Lobby'; }))
+    .concat(Array.from({ length: Math.max(0, SCALING.floors - 1) }, function (_, i) {
+      return ['Floor ' + (i + 2) + ' Corridor',
+        'Staircase · Floor ' + (i + 2)]; }).flat())
+    .concat([OWNER_OFFICE_LABEL, 'Rest Room', 'Canteen', 'Research Room',
+      'Meeting Room', 'Lobby', 'Hallway']);
   var bigScreenCanvas = document.createElement('canvas');
-  bigScreenCanvas.width = 1280; bigScreenCanvas.height = 720;
-  var bigScreenCtx = bigScreenCanvas.getContext('2d');
+  bigScreenCanvas.width = 1024; bigScreenCanvas.height = 576; /* upload 36% smaller */
+  var bigScreenCtx = bigScreenCanvas.getContext('2d'); bigScreenCtx.scale(0.8, 0.8);
   function drawCreditsBoard() {
     var ctx = bigScreenCtx, x0 = 888;
     ctx.fillStyle = '#101826'; ctx.fillRect(x0, 0, 392, 720);
@@ -1002,7 +1094,7 @@ export function startOffice(CFG) {
   }
   function drawBigScreenBase() {
     bigScreenCtx.fillStyle = '#0b1018'; bigScreenCtx.fillRect(0, 0, 1280, 720);
-    CAMERA_NAMES.forEach(function (name, i) {
+    CAMERA_NAMES.slice(0, 12).forEach(function (name, i) {
       var tx = (i % 3) * 296, ty = Math.floor(i / 3) * 164;
       bigScreenCtx.fillStyle = '#16202e'; bigScreenCtx.fillRect(tx + 3, ty + 3, 290, 158);
       bigScreenCtx.fillStyle = 'rgba(5,8,13,0.82)'; bigScreenCtx.fillRect(tx + 3, ty + 124, 290, 34);
@@ -1017,9 +1109,7 @@ export function startOffice(CFG) {
     drawLiveFeed();
   }
   drawBigScreenBase();
-  var bigScreenTex = new THREE.CanvasTexture(bigScreenCanvas);
-  bigScreenTex.colorSpace = THREE.SRGBColorSpace;
-  bigScreenTex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  var bigScreenTex = dynTex(new THREE.CanvasTexture(bigScreenCanvas));
 
   /* Floating labels that only show in Top View */
   var topOnlySprites = [];
@@ -1035,7 +1125,9 @@ export function startOffice(CFG) {
     });
   }
   function topSprite(title, sub, accentCss, w, h, dark) {
-    var tex = canvasTex(1024, sub ? 256 : 190, function (ctx, cw, ch) {
+    var tex = canvasTex(640, sub ? 160 : 119, function (ctx, cw0, ch0) {
+      ctx.scale(cw0 / 1024, ch0 / (sub ? 256 : 190));
+      var cw = 1024, ch = sub ? 256 : 190;
       ctx.fillStyle = dark ? 'rgba(10,14,20,0.9)' : 'rgba(255,255,255,0.94)';
       ctx.beginPath();
       if (ctx.roundRect) ctx.roundRect(8, 8, cw - 16, ch - 16, 44); else ctx.rect(8, 8, cw - 16, ch - 16);
@@ -1061,6 +1153,7 @@ export function startOffice(CFG) {
     });
     var sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, opacity: 0 }));
     sp.scale.set(w, h, 1); sp.visible = false; sp.renderOrder = 20;
+    sp.userData.signage = true; /* room/CAM sign, not a message bubble */
     topOnlySprites.push(sp);
     return sp;
   }
@@ -1155,7 +1248,7 @@ export function startOffice(CFG) {
         phase: sideSign > 0 ? 0 : Math.PI });
     });
     /* name label sprite with honest state dot */
-    var labelTex = canvasTex(640, 150, function (ctx, w, h) {
+    var labelTex = canvasTex(480, 113, function (ctx, w0, h0) { ctx.scale(w0 / 640, h0 / 150); var w = 640, h = 150;
       ctx.fillStyle = 'rgba(10,14,20,0.88)';
       ctx.beginPath();
       if (ctx.roundRect) ctx.roundRect(6, 18, w - 12, h - 36, 52); else ctx.rect(6, 18, w - 12, h - 36);
@@ -1176,10 +1269,12 @@ export function startOffice(CFG) {
     sprite.userData.agentId = a.id; g.add(sprite);
     /* small task bubble, Top View only */
     var bubble = topSprite(a.bubble, null, a.accent, 5.2, 0.97, false); bubble.userData.showBelowDist = 38;
+    bubble.userData.signage = false; bubble.userData.messageBubble = true;
+    bubble.userData.eventBubbleUntil = 0; bubble.visible = false; bubble.material.opacity = 0; /* default hidden */
     bubble.position.set(0, 3.1, 0); bubble.userData.agentId = a.id; g.add(bubble);
     clickTargets.push(bubble);
     /* permission speech bubble (real request text, or clearly marked demo) */
-    var permTex = canvasTex(900, 300, function (ctx, w, h) {
+    var permTex = canvasTex(640, 214, function (ctx, w0, h0) { ctx.scale(w0 / 900, h0 / 300); var w = 900, h = 300;
       ctx.fillStyle = 'rgba(255,251,235,0.97)';
       ctx.beginPath();
       if (ctx.roundRect) ctx.roundRect(8, 8, w - 16, h - 56, 40); else ctx.rect(8, 8, w - 16, h - 56);
@@ -1197,35 +1292,12 @@ export function startOffice(CFG) {
     var permBubble = new THREE.Sprite(new THREE.SpriteMaterial({ map: permTex, transparent: true, depthWrite: false, opacity: 0 }));
     permBubble.scale.set(5.6, 1.86, 1); permBubble.position.set(0, 3.35, 0);
     permBubble.visible = false; permBubble.renderOrder = 30; g.add(permBubble);
-    /* greeting speech bubble for Walk mode */
-    /* greeting text comes from config (a.greeting) */
+    /* No legacy greeting sprite: the gated speech bubble is the
+       only message bubble (welcome/coordinating text included). */
     var greetBubble = null;
-    if (a.greeting) {
-      var greetTex = canvasTex(720, 270, function (ctx, w, h) {
-        ctx.fillStyle = 'rgba(255,255,255,0.97)';
-        ctx.beginPath();
-        if (ctx.roundRect) ctx.roundRect(8, 8, w - 16, h - 52, 36); else ctx.rect(8, 8, w - 16, h - 52);
-        ctx.fill();
-        ctx.strokeStyle = a.accent; ctx.lineWidth = 7; ctx.stroke();
-        ctx.fillStyle = 'rgba(255,255,255,0.97)';
-        ctx.beginPath(); ctx.moveTo(w / 2 - 30, h - 46); ctx.lineTo(w / 2 + 30, h - 46);
-        ctx.lineTo(w / 2, h - 6); ctx.closePath(); ctx.fill();
-        ctx.fillStyle = '#17202c'; ctx.font = '600 40px Arial';
-        wrapText(ctx, a.greeting, 38, 66, w - 76, 50, 4);
-      });
-      greetBubble = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: greetTex, transparent: true, depthWrite: false, opacity: 0 }));
-      greetBubble.scale.set(2.5, 0.94, 1);
-      greetBubble.position.set(0, 2.35, 0);
-      greetBubble.visible = false;
-      greetBubble.renderOrder = 32;
-      greetBubble.userData.agentId = a.id;
-      g.add(greetBubble);
-      clickTargets.push(greetBubble);
-    }
     /* live speech/think bubble (walk proximity + director tour) */
     var speechCanvas = document.createElement('canvas');
-    speechCanvas.width = 720; speechCanvas.height = 270;
+    speechCanvas.width = 540; speechCanvas.height = 203; /* 44% fewer texels per agent */
     var speechTex = new THREE.CanvasTexture(speechCanvas);
     speechTex.colorSpace = THREE.SRGBColorSpace;
     var speechBubble = new THREE.Sprite(new THREE.SpriteMaterial({
@@ -1245,6 +1317,7 @@ export function startOffice(CFG) {
       agent: a, group: g, chair: chair, body: bodyG, head: headG, arms: arms, legs: legs,
       seed: a.cx * 1.7 + a.side, label: sprite, bubble: bubble, permBubble: permBubble,
       mode: 'seated', stand: 0, walkPhase: 0, homeLocal: { x: x, z: z }, eyes: eyes, atHome: true,
+      baseY: a.y || 0,
       greetBubble: greetBubble, greetUntil: 0, greetCooldownUntil: 0, greeting: a.greeting || '',
       speechBubble: speechBubble, speechCanvas: speechCanvas, speechTex: speechTex,
       speechLine: '', speechKind: ''
@@ -1255,7 +1328,7 @@ export function startOffice(CFG) {
   function keyboard(parent, x, y, z, ry) {
     var g = new THREE.Group(); g.position.set(x, y, z); g.rotation.y = ry; parent.add(g);
     rbox(g, 0.78, 0.035, 0.27, 0.012, mat(0x23272e, 0.55), 0, 0.018, 0);
-    var kbTex2 = canvasTex(384, 128, function (ctx, w, h) {
+    var kbTex2 = sharedTex('desk-kb', 384, 128, function (ctx, w, h) {
       ctx.fillStyle = '#1b1f27'; ctx.fillRect(0, 0, w, h);
       ctx.fillStyle = '#454f5e';
       for (var r = 0; r < 4; r++) for (var c = 0; c < 14; c++) ctx.fillRect(10 + c * 26, 10 + r * 27, 21, 20);
@@ -1275,11 +1348,12 @@ export function startOffice(CFG) {
   /* ================= Rooms ================= */
   function roomCollider(a, lx, lz, w, d) {
     var rot = a.side > 0;
-    addCollider(a.cx + (rot ? -lx : lx), a.side * 7 + (rot ? -lz : lz), w, d);
+    addCollider(a.cx + (rot ? -lx : lx), a.side * 7 + (rot ? -lz : lz), w, d, a.y || 0);
   }
-  function buildRoom(a) {
+  function buildRoom(a, opts) {
+    opts = opts || {};
     var g = new THREE.Group();
-    g.position.set(a.cx, 0, a.side * 7);
+    g.position.set(a.cx, a.y || 0, a.side * 7);
     g.rotation.y = a.side > 0 ? Math.PI : 0;
     scene.add(g);
     /* accent back wall panel + side stripe */
@@ -1305,7 +1379,7 @@ export function startOffice(CFG) {
     });
     var disp = wallScreen(g, 3.48, 1.9, texMat(dispTex, true), 0, 2.32, -4.8, 0, false).screen;
     /* interior windows flanking the wall display, clear of it */
-    disp.userData.agentId = a.id; clickTargets.push(disp);
+    if (!opts.empty) { disp.userData.agentId = a.id; clickTargets.push(disp); }
     /* main desk + agent */
     desk(g, 0, -2.55, 0, 3.9); roomCollider(a, 0, -2.55, 4.0, 1.0);
     /* Standard desk setup, all on the desktop (top y 0.77, z -3.0..-2.1):
@@ -1326,7 +1400,8 @@ export function startOffice(CFG) {
     cyl(g, 0.11, 0.13, 0.03, mat(CHARCOAL, 0.5, 0.4), -1.8, 0.79, -2.3);
     var lampArm = cyl(g, 0.02, 0.02, 0.58, mat(CHARCOAL, 0.5, 0.4), -1.74, 1.06, -2.3); lampArm.rotation.z = -0.3;
     var shade = cyl(g, 0.07, 0.13, 0.18, mat(a.accentHex, 0.5), -1.62, 1.32, -2.3); shade.rotation.z = 0.45;
-    buildAgent(a, g, 0, -3.55);
+    if (!opts.empty) buildAgent(a, g, 0, -3.55);
+    else officeChair(g, 0, -3.58, 0, 0x2e3440);
     roomCollider(a, 0, -3.55, 0.95, 0.95);
     /* visitor chairs (skipped where a team-desk agent sits instead) */
     var roomMates = AGENTS.filter(function (x) { return x.roomSlot === a.roomSlot; });
@@ -1369,7 +1444,7 @@ export function startOffice(CFG) {
     });
     box(g, 0.07, 1.75, 2.55, mat(STEEL, 0.4, 0.6), -4.4, 1.85, -2.9);
     var board = plane(g, 2.32, 1.6, texMat(boardTex, false), -4.35, 1.85, -2.9, Math.PI / 2);
-    board.userData.agentId = a.id; clickTargets.push(board);
+    if (!opts.empty) { board.userData.agentId = a.id; clickTargets.push(board); }
     /* plants + floor lamp */
     plant(g, -3.85, -4.2, 1.15); roomCollider(a, -3.85, -4.2, 0.6, 0.6);
     plant(g, 3.9, 4.25, 1.0); roomCollider(a, 3.9, 4.25, 0.6, 0.6);
@@ -1381,23 +1456,37 @@ export function startOffice(CFG) {
     /* hallway sign above door */
     var signZ = a.side * 2 - a.side * 0.14;
     var sign = plane(scene, 2.9, 0.74, signPlane(a.project, a.sub, a.accent, 2.9, 0.74),
-      a.cx, 2.86, signZ, a.side > 0 ? Math.PI : 0);
-    box(scene, 3.02, 0.86, 0.06, mat(TRIM, 0.5, 0.3), a.cx, 2.86, a.side * 2 - a.side * 0.1);
-    sign.userData.agentId = a.id; clickTargets.push(sign);
+      a.cx, (a.y || 0) + 2.86, signZ, a.side > 0 ? Math.PI : 0);
+    box(scene, 3.02, 0.86, 0.06, mat(TRIM, 0.5, 0.3), a.cx, (a.y || 0) + 2.86, a.side * 2 - a.side * 0.1);
+    if (!opts.empty) { sign.userData.agentId = a.id; clickTargets.push(sign); }
     /* glass sidelight beside door (hallway side) */
     var glass = plane(scene, 1.15, 2.42, new THREE.MeshLambertMaterial({
-      color: a.accentHex, transparent: true, opacity: 0.28 }),
-      a.cx + 1.62, 1.21, a.side * 2 - a.side * 0.11, a.side > 0 ? Math.PI : 0);
+      color: a.accentHex, transparent: true, opacity: 0.28, depthWrite: false }),
+      a.cx + 1.62, (a.y || 0) + 1.21, a.side * 2 - a.side * 0.11, a.side > 0 ? Math.PI : 0);
     glass.userData.wallKind = 'front';
-    box(scene, 1.27, 2.54, 0.05, mat(TRIM, 0.45, 0.4), a.cx + 1.62, 1.27, a.side * 2 - a.side * 0.08).userData.wallKind = 'front';
+    box(scene, 1.27, 2.54, 0.05, mat(TRIM, 0.45, 0.4), a.cx + 1.62, (a.y || 0) + 1.27, a.side * 2 - a.side * 0.08).userData.wallKind = 'front';
     /* floating room sign for Top View, near the door so it never covers the agent */
     cameraUnit(g, 3.95, 2.85, 4.35, Math.atan2(-3.95, -7.55), 'CAM \u00b7 ' + a.project);
-    roomTopSign(g, a.project, stateLabel(a), a.accent, -2.35, 2.55, 3.55, a.id);
+    roomTopSign(g, a.project, opts.empty ? 'Empty \u00b7 ready' : stateLabel(a), a.accent, -2.35, 2.55, 3.55, opts.empty ? null : a.id);
     return g;
   }
   var roomGroups = {};
   AGENTS.filter(function (a) { return !a.deskIndex; }).forEach(function (a) {
     roomGroups[a.roomSlot] = buildRoom(a);
+  });
+  /* Overflow rooms (annex / upper floor) with no agent yet are still
+     fully furnished: desks, monitors, chairs, signs, CCTV. */
+  var emptyRoomSlots = {};
+  SLOTS.forEach(function (pl, slot) {
+    if (slot < 6 || roomGroups[slot]) return;
+    var label = (pl.buildingId === 'main' ? 'Floor ' + pl.floor : 'Annex') +
+      ' Room ' + (slot - 5);
+    roomGroups[slot] = buildRoom({ id: 'empty-' + slot, project: label,
+      sub: 'Empty \u00b7 ready for an agent', accent: '#64748b', accentHex: 0x64748b,
+      state: 'quiet', task: 'No agent assigned yet.', last: '—', credits: null,
+      theme: 'code', boardTitle: label, boardLines: [['Ready for an agent', '#374151']],
+      cx: pl.cx, side: pl.side, y: pl.y, roomSlot: slot, deskIndex: 0 }, { empty: true });
+    emptyRoomSlots[slot] = true;
   });
   /* Team desks: extra agents in the same project room, each at their own
      desk beside the main agent (subagents sit beside their parent). */
@@ -1427,8 +1516,8 @@ export function startOffice(CFG) {
      Gaming TV flat on the back wall; sofa facing it (ry=PI) 3m away;
      coffee table between; agent sits centre-cushion facing the TV. */
   var gameCanvas = document.createElement('canvas');
-  gameCanvas.width = 1024; gameCanvas.height = 576;
-  var gameCtx = gameCanvas.getContext('2d');
+  gameCanvas.width = 768; gameCanvas.height = 432; /* upload 44% smaller */
+  var gameCtx = gameCanvas.getContext('2d'); gameCtx.scale(0.75, 0.75);
   function drawGame(t) {
     var ctx = gameCtx, w = 1024, h = 576;
     /* sky + sun + clouds */
@@ -1545,7 +1634,7 @@ export function startOffice(CFG) {
     ctx.fillStyle = '#ffffff'; ctx.font = '800 18px Arial'; ctx.fillText('MAP', w - 162, h - 142);
   }
   drawGame(2.4);
-  var gameTex = new THREE.CanvasTexture(gameCanvas);
+  var gameTex = dynTex(new THREE.CanvasTexture(gameCanvas));
   gameTex.colorSpace = THREE.SRGBColorSpace;
   gameTex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   (function lounge() {
@@ -1707,7 +1796,7 @@ export function startOffice(CFG) {
     cyl(g, 0.055, 0.048, 0.12, mat(0xf5b93f, 0.5), -1.68, 0.87, -3.05);
     /* Owner seated at the desk, centred on the chair */
     buildAgent({ id:'owner', project:OWNER.name + ' \u00b7 ' + OWNER.title, sub:OWNER.title, accent:'#f5b93f', accentHex:0xf5b93f,
-      state:'working', bubble:'Final decisions', task:'', startMin:0, last:'', side:1, cx:cx,
+      state:'working', bubble:'Owner office', task:'', startMin:0, last:'', side:1, cx:cx,
       greeting:'Hello! I\u2019m ' + OWNER.name + ', ' + OWNER.title + '. Approvals and final decisions happen here.',
       shirt:0x1f2a44, skin:0xc98d64, hair:0x1c1917, hairStyle:'cap', headphones:false }, g, 0, -3.95);
     localCollider(cx, 1, 0, -3.95, 0.8, 0.8);
@@ -1726,7 +1815,7 @@ export function startOffice(CFG) {
     cyl(g, 0.05, 0.044, 0.11, mat(0xf5b93f, 0.5), 2.28, 0.83, 3.65);
     box(g, 0.36, 0.015, 0.5, mat(WHITE, 0.9), 2.32, 0.78, 4.13).rotation.y = -0.15;
     buildAgent({ id:'assistant', project:ASSISTANT.name + ' \u00b7 Assistant', sub:'Assistant', accent:'#f5b93f', accentHex:0xf5b93f,
-      state:'working', bubble:'Coordinating agents', task:'', startMin:0, last:'', side:1, cx:cx,
+      state:'working', bubble:'Assistant', task:'', startMin:0, last:'', side:1, cx:cx,
       greeting:'Hello! I\u2019m ' + ASSISTANT.name + ', coordinating ' + AGENTS.length + ' agents in this office.',
       shirt:0x374151, skin:0xe0ac84, hair:0x292524, hairStyle:'bun', headphones:true }, g, 3.05, 3.07);
     localCollider(cx, 1, 3.05, 3.07, 0.75, 0.75);
@@ -1734,10 +1823,11 @@ export function startOffice(CFG) {
     officeChair(g, 1.25, -1.3, Math.PI - 0.18, 0x4b5563); localCollider(cx, 1, 1.25, -1.3, 0.7, 0.7);
     shelf(g, -4.15, -3.25, Math.PI / 2, 0xb8860b); localCollider(cx, 1, -4.15, -3.25, 0.6, 1.7);
     sofa(g, 3.95, 1.5, -Math.PI / 2, 0x27324a, 2.3); localCollider(cx, 1, 3.95, 1.5, 1.1, 2.5);
-    plant(g, -3.85, -4.2, 1.15); localCollider(cx, 1, -3.85, -4.2, 0.6, 0.6);
-    /* assistant-desk flower pot moved to the owner's left (south-west)
-       corner, standard corner offset from both walls */
-    plant(g, 3.9, -4.45, 0.9); localCollider(cx, 1, 3.9, -4.45, 0.55, 0.55);
+    plant(g, 3.9, -4.45, 1.15); localCollider(cx, 1, 3.9, -4.45, 0.6, 0.6); /* swapped to vacated corner */
+    /* assistant-desk flower pot at the owner's left-hand corner
+       (east side; mirrored from the wrong side), standard
+       corner offset from both walls: world (21.4, 11.45) */
+    plant(g, -3.9, -4.45, 0.9); localCollider(cx, 1, -3.9, -4.45, 0.55, 0.55);
     plant(g, -2.7, 4.3, 0.8); localCollider(cx, 1, -2.7, 4.3, 0.5, 0.5);
     plane(scene, 2.9, 0.74, signPlane(OWNER_OFFICE_LABEL, OWNER.title + ' \u00b7 Permissions', '#8a6508', 2.9, 0.74), cx, 2.86, 1.86, Math.PI);
     box(scene, 3.02, 0.86, 0.06, mat(TRIM, 0.5, 0.3), cx, 2.86, 1.9);
@@ -1810,7 +1900,7 @@ export function startOffice(CFG) {
       g.add(rg);
       buildAgent({ id: 'reception', project: RECEPTIONIST_CFG.name + ' \u00b7 Reception',
         sub: 'Reception', accent: '#c2185b', accentHex: 0xc2185b,
-        state: 'working', bubble: 'Welcome!', task: 'Greeting guests', startMin: 0,
+        state: 'working', bubble: 'Reception', task: 'Greeting guests', startMin: 0,
         last: '', side: -1, cx: RECEPTIONIST.x,
         fixedWorld: { x: RECEPTIONIST.x, z: RECEPTIONIST.z },
         greeting: 'Welcome to ' + CFG.company + '! I\u2019m ' + RECEPTIONIST_CFG.name +
@@ -1855,7 +1945,7 @@ export function startOffice(CFG) {
        (centre z=0, swings inward), real windows north/south/east,
        table 2.8x1.3, six chairs, >=0.88m walkways. */
     (function meeting() {
-      var glassM = new THREE.MeshLambertMaterial({ color: 0xbfe0f2, transparent: true, opacity: 0.32, side: THREE.DoubleSide });
+      var glassM = new THREE.MeshLambertMaterial({ color: 0xbfe0f2, transparent: true, opacity: 0.32, side: THREE.DoubleSide, depthWrite: false });
       /* glass west partition x=22.4: segments either side of door */
       [[-2.11, -0.5], [0.5, 2.11]].forEach(function (seg) {
         var wdt = seg[1] - seg[0], cz = (seg[0] + seg[1]) / 2;
@@ -1934,7 +2024,7 @@ export function startOffice(CFG) {
        1.0m panel centred in each 1.7m gap, glass sidelights filling
        the rest, swinging into their room */
     (function sideDoors() {
-      var glassM2 = new THREE.MeshLambertMaterial({ color: 0xbfe0f2, transparent: true, opacity: 0.32, side: THREE.DoubleSide });
+      var glassM2 = new THREE.MeshLambertMaterial({ color: 0xbfe0f2, transparent: true, opacity: 0.32, side: THREE.DoubleSide, depthWrite: false });
       [[-16.4, -16.05, -4], [-15.05, -14.7, -4],
        [-18.85, -18.5, 4], [-17.5, -17.15, 4]].forEach(function (seg) {
         var wdt = seg[1] - seg[0], cx = (seg[0] + seg[1]) / 2;
@@ -1950,7 +2040,7 @@ export function startOffice(CFG) {
        rest, swinging into the room. Lobby<->hallway and the main
        entrance are premium glass double doors. */
     (function allDoors() {
-      var glassM3 = new THREE.MeshLambertMaterial({ color: 0xbfe0f2, transparent: true, opacity: 0.32, side: THREE.DoubleSide });
+      var glassM3 = new THREE.MeshLambertMaterial({ color: 0xbfe0f2, transparent: true, opacity: 0.32, side: THREE.DoubleSide, depthWrite: false });
       [-9.5, -0.5, 8.5, 17.5].forEach(function (cx) {
         [-1, 1].forEach(function (side) {
           var z = side * 2;
@@ -2204,7 +2294,6 @@ export function startOffice(CFG) {
      Plan from CFG.scaling (docs/OFFICE-SCALING.md). Empty room at
      default size = play area; >12 rooms = second floor shell with
      staircase, railings, landing, floor-2 CCTV, cutaway toggle. */
-  var floor2Group = null, floorView = 1;
   if (PLAY_SLOT != null) (function playArea() {
     var slot = SLOTS[PLAY_SLOT], cx = slot.cx, cz = slot.side * 7.7;
     var g = new THREE.Group(); scene.add(g);
@@ -2233,35 +2322,406 @@ export function startOffice(CFG) {
     roomTopSign(g, 'Play Area', 'Pool \u00b7 Table Tennis', '#16a34a', cx, 2.55, cz, null, 4.6);
     cameraUnit(g, cx + 3.9, 2.85, cz + slot.side * 3.6, Math.atan2(-3.9, -slot.side * 3.6), 'CAM \u00b7 Play Area');
   })();
-  if (SCALING.floors > 1) (function secondFloor() {
-    floor2Group = new THREE.Group(); floor2Group.visible = false; scene.add(floor2Group);
-    var g = floor2Group, Y = 3.6;
-    /* slab perimeter + corridor + room shells (cutaway height) */
-    box(g, 44, 0.18, 24, mat(0x9aa7b5, 0.95), 0, Y, 0);
-    for (var i = 0; i < SCALING.roomsPerFloor; i++) {
-      var side = i % 2 === 0 ? -1 : 1, pair = Math.floor(i / 2);
-      var cx = -9.5 + pair * 9, cz = side * 7.1;
-      box(g, 8.6, 2.5, 0.16, mat(WALL, 0.92), cx, Y + 1.25, side * 11.9);
-      box(g, 0.16, 2.5, 9.6, mat(WALL, 0.92), cx - 4.3, Y + 1.25, cz);
-      rbox(g, 2.2, 0.75, 0.9, 0.04, mat(OAK, 0.6), cx, Y + 0.45, side * 9.5);
-      roomTopSign(g, 'Room ' + (i + 1) + ' \u00b7 Floor 2', 'Scaled office', '#51606f',
-        cx, Y + 2.7, cz, null, 4.2);
-    }
-    cameraUnit(g, 20, Y + 2.85, 10, Math.atan2(-20, -10), 'CAM \u00b7 Floor 2');
-    /* staircase in hallway north side: steps, landing, railings */
-    var sg = new THREE.Group(); scene.add(sg);
-    for (var s2 = 0; s2 < 12; s2++)
-      box(sg, 0.42, 0.12 + s2 * 0.3, 1.1, mat(0x8a939e, 0.85),
-        12.2 + s2 * 0.42, (0.12 + s2 * 0.3) / 2, -1.55);
-    box(sg, 1.4, 0.16, 1.1, mat(0x8a939e, 0.85), 17.6, Y - 0.08, -1.55); /* landing */
-    [-2.08, -1.02].forEach(function (rz) {
-      var rail = box(sg, 5.6, 0.06, 0.06, mat(STEEL, 0.4, 0.6), 14.7, 2.6, rz);
-      rail.rotation.z = Math.atan2(Y, 5.04);
-      for (var b = 0; b < 6; b++)
-        box(sg, 0.05, 1.0, 0.05, mat(STEEL, 0.4, 0.6), 12.4 + b * 0.95, 1.2 + b * 0.57, rz);
+  /* ===== Full annex buildings + upper floors (both strategies) =====
+     Annex: small offices, agent rooms only + lobby/corridor, same
+     setup as main — furnished rooms (buildRoom), animated doors,
+     real see-through windows, CCTV, parking, courtyard path.
+     Floor: furnished upper rooms, staircase agents/player climb,
+     floor cutaway toggle, upper CCTV. Plan: src/scaling.js. */
+  var floorGroups = {}; /* floor -> group (upper floors only) */
+  var floorView = 1, campusGroup = null;
+  var builtBuildings = {}, builtFloors = {};
+  var scaleGlassM = new THREE.MeshLambertMaterial({ color: 0xbfe0f2,
+    transparent: true, opacity: 0.32, side: THREE.DoubleSide, depthWrite: false });
+  function segWall(parent, x, z, w, d, y, color) {
+    var m = box(parent, w, H, d, mat(color || WALL, 0.92), x, y + H / 2, z);
+    m.userData.wallKind = 'back';
+    addCollider(x, z, Math.max(w, 0.3), Math.max(d, 0.3), y);
+    return m;
+  }
+  /* Wall along x at z with real window openings [{cx,w}] (sill 1.1,
+     header 2.8, glass + frame both faces — see-through). */
+  function windowWallX(parent, x1, x2, z, y, openings) {
+    var cur = x1;
+    openings.slice().sort(function (a, b) { return a.cx - b.cx; }).forEach(function (o) {
+      if (o.cx - o.w / 2 > cur) segWall(parent, (cur + o.cx - o.w / 2) / 2, z,
+        o.cx - o.w / 2 - cur, T, y);
+      box(parent, o.w, 1.1, T, mat(WALL, 0.92), o.cx, y + 0.55, z).userData.wallKind = 'back';
+      box(parent, o.w, H - 2.8, T, mat(WALL, 0.92), o.cx, y + (H + 2.8) / 2, z).userData.wallKind = 'back';
+      var glass = box(parent, o.w, 1.7, 0.04, scaleGlassM, o.cx, y + 1.95, z);
+      var wFloor = Math.round(y / SCALING_STD.floorHeightM) + 1;
+      glass.userData.topWindow = wFloor; glass.renderOrder = 4;
+      /* proper frame spanning the wall thickness (0.34 deep vs 0.18
+         wall: matched inside/outside, no coplanar faces), side
+         jambs, header, sill ledge and cross mullions like main */
+      box(parent, o.w + 0.14, 0.09, 0.34, mat(TRIM, 0.45, 0.4), o.cx, y + 2.84, z).userData.topWindow = wFloor;
+      box(parent, o.w + 0.3, 0.07, 0.44, mat(WHITE, 0.6), o.cx, y + 1.06, z).userData.topWindow = wFloor;
+      [-1, 1].forEach(function (sgn) {
+        box(parent, 0.09, 1.82, 0.34, mat(TRIM, 0.45, 0.4),
+          o.cx + sgn * (o.w / 2 + 0.02), y + 1.95, z).userData.topWindow = wFloor;
+      });
+      box(parent, 0.055, 1.7, 0.06, mat(TRIM, 0.45, 0.4), o.cx, y + 1.95, z).userData.topWindow = wFloor;
+      box(parent, o.w, 0.055, 0.06, mat(TRIM, 0.45, 0.4), o.cx, y + 1.95, z).userData.topWindow = wFloor;
+      addCollider(o.cx, z, o.w, 0.3, y);
+      cur = o.cx + o.w / 2;
     });
-    roomTopSign(sg, 'Stairs \u2191 Floor 2', '', '#f5b93f', 14.7, 3.1, -1.55, null, 3.6);
-  })();
+    if (x2 > cur) segWall(parent, (cur + x2) / 2, z, x2 - cur, T, y);
+  }
+  /* Wall along z at x with window openings [{cz,w}] + optional door
+     gap {cz,w} left fully open (entrance). */
+  function windowWallZ(parent, z1, z2, x, y, openings, doorGap) {
+    var ops = openings.map(function (o) { return { c: o.cz, w: o.w, win: true }; });
+    if (doorGap) ops.push({ c: doorGap.cz, w: doorGap.w, win: false });
+    ops.sort(function (a, b) { return a.c - b.c; });
+    var cur = z1;
+    ops.forEach(function (o) {
+      if (o.c - o.w / 2 > cur) segWall(parent, x, (cur + o.c - o.w / 2) / 2,
+        T, o.c - o.w / 2 - cur, y);
+      if (o.win) {
+        box(parent, T, 1.1, o.w, mat(WALL, 0.92), x, y + 0.55, o.c).userData.wallKind = 'back';
+        box(parent, T, H - 2.8, o.w, mat(WALL, 0.92), x, y + (H + 2.8) / 2, o.c).userData.wallKind = 'back';
+        var glass = box(parent, 0.04, 1.7, o.w, scaleGlassM, x, y + 1.95, o.c);
+        var wFloorZ = Math.round(y / SCALING_STD.floorHeightM) + 1;
+        glass.userData.topWindow = wFloorZ; glass.renderOrder = 4;
+        box(parent, 0.34, 0.09, o.w + 0.14, mat(TRIM, 0.45, 0.4), x, y + 2.84, o.c).userData.topWindow = wFloorZ;
+        box(parent, 0.44, 0.07, o.w + 0.3, mat(WHITE, 0.6), x, y + 1.06, o.c).userData.topWindow = wFloorZ;
+        [-1, 1].forEach(function (sgn) {
+          box(parent, 0.34, 1.82, 0.09, mat(TRIM, 0.45, 0.4),
+            x, y + 1.95, o.c + sgn * (o.w / 2 + 0.02)).userData.topWindow = wFloorZ;
+        });
+        box(parent, 0.06, 1.7, 0.055, mat(TRIM, 0.45, 0.4), x, y + 1.95, o.c).userData.topWindow = wFloorZ;
+        box(parent, 0.06, 0.055, o.w, mat(TRIM, 0.45, 0.4), x, y + 1.95, o.c).userData.topWindow = wFloorZ;
+        addCollider(x, o.c, 0.3, o.w, y);
+      } else {
+        box(parent, T, H - 2.42, o.w, mat(WALL, 0.92), x, y + 2.42 + (H - 2.42) / 2, o.c)
+          .userData.wallKind = 'back';
+      }
+      cur = o.c + o.w / 2;
+    });
+    if (z2 > cur) segWall(parent, x, (cur + z2) / 2, T, z2 - cur, y);
+  }
+  /* Corridor wall along x at z with 1.7m door gaps at doorCenters. */
+  function corridorWall(parent, x1, x2, z, y, doorCenters) {
+    var cur = x1;
+    doorCenters.slice().sort(function (a, b) { return a - b; }).forEach(function (dc) {
+      if (dc - 0.85 > cur) {
+        var w = dc - 0.85 - cur;
+        var m = box(parent, w, H, T, mat(WALL_HALL, 0.92), cur + w / 2, y + H / 2, z);
+        m.userData.wallKind = 'front';
+        addCollider(cur + w / 2, z, w, T, y);
+      }
+      box(parent, 1.7, H - 2.42, T, mat(WALL_HALL, 0.92), dc,
+        y + 2.42 + (H - 2.42) / 2, z).userData.wallKind = 'front';
+      cur = dc + 0.85;
+    });
+    if (x2 > cur) {
+      var w2 = x2 - cur;
+      var m2 = box(parent, w2, H, T, mat(WALL_HALL, 0.92), cur + w2 / 2, y + H / 2, z);
+      m2.userData.wallKind = 'front';
+      addCollider(cur + w2 / 2, z, w2, T, y);
+    }
+  }
+  function roomDoor(pl, label) {
+    /* proper door like the main office: 1.0m animated leaf centred
+       in the 1.7m gap, framed glass sidelights filling the rest,
+       swings into the room, floor-aware trigger via door y */
+    [-0.675, 0.675].forEach(function (off) {
+      var gp = plane(scene, 0.35, 2.42, scaleGlassM,
+        pl.cx + off, (pl.y || 0) + 1.21, pl.side * 2);
+      gp.userData.topKeep = true; gp.renderOrder = 4;
+      addCollider(pl.cx + off, pl.side * 2, 0.35, 0.16, pl.y || 0);
+    });
+    animatedDoor(label, pl.cx + 0.5, pl.side * 2, 1.0,
+      pl.side < 0 ? -1.75 : 1.75, OAK,
+      { cx: pl.cx, cz: pl.side * 2, y: pl.y });
+  }
+  function buildAnnexBuilding(bld, bi) {
+    if (builtBuildings[bld.id]) return;
+    builtBuildings[bld.id] = true;
+    if (!campusGroup) { campusGroup = new THREE.Group(); scene.add(campusGroup); }
+    var g = campusGroup, r = bld.rect, cx0 = (r.minX + r.maxX) / 2;
+    var rooms = SLOTS.filter(function (p) { return p.buildingId === bld.id; });
+    /* floor slab + plinth + roof parapet band */
+    box(g, bld.lengthM + 0.6, 0.12, 24.8, mat(0xc8a173, 0.9), cx0, 0.0, 0);
+    box(g, bld.lengthM + 0.8, 0.1, 25.0, mat(0xb9b2a2, 0.95), cx0, -0.12, 0);
+    /* outer walls with 2 real windows per room, matched in/out */
+    [-1, 1].forEach(function (side) {
+      var ops = [];
+      rooms.filter(function (p) { return p.side === side; }).forEach(function (p) {
+        ops.push({ cx: p.cx - 2.2, w: 1.6 }, { cx: p.cx + 2.2, w: 1.6 });
+      });
+      ops.push({ cx: r.minX + 2.4, w: 1.6 }); /* lobby window */
+      windowWallX(g, r.minX, r.maxX, side * 12, 0, ops);
+    });
+    windowWallZ(g, -12, 12, r.maxX, 0, [{ cz: -7, w: 1.6 }, { cz: 7, w: 1.6 }], null);
+    windowWallZ(g, -12, 12, r.minX, 0, [{ cz: -7, w: 1.6 }, { cz: 7, w: 1.6 }],
+      { cz: 0, w: 2.2 });
+    /* partitions: lobby wall + pair dividers (corridor opening kept) */
+    var partX = [r.minX + SCALING_STD.annex.lobbyM];
+    rooms.forEach(function (p) {
+      if (partX.indexOf(p.cx - 4.45) < 0 && p.cx - 4.45 > r.minX + 5.4)
+        partX.push(p.cx - 4.45);
+    });
+    partX.forEach(function (px) {
+      segWall(g, px, -7, T, 10, 0); segWall(g, px, 7, T, 10, 0);
+    });
+    /* corridor walls + animated room doors */
+    [-1, 1].forEach(function (side) {
+      corridorWall(g, r.minX + SCALING_STD.annex.lobbyM, r.maxX, side * 2, 0,
+        rooms.filter(function (p) { return p.side === side; })
+          .map(function (p) { return p.cx; }));
+    });
+    rooms.forEach(function (p, i) { roomDoor(p, 'annex-room-' + (p.index + 1)); });
+    /* lobby <-> corridor proper glass double door (was an open gap
+       with no door at all), same as main lobby: sidelights, transom,
+       frame posts, animated leaves */
+    (function annexLobbyDoor() {
+      var px = r.minX + SCALING_STD.annex.lobbyM;
+      box(g, T, H - 2.7, 4, mat(WALL, 0.92), px, 2.7 + (H - 2.7) / 2, 0)
+        .userData.wallKind = 'back';
+      box(g, 0.26, 0.1, 4.1, mat(OAK_DARK, 0.6), px, 2.68, 0).userData.topKeep = true;
+      [-1.5, 1.5].forEach(function (cz) {
+        var gp = plane(g, 1.0, 2.42, scaleGlassM, px, 1.21, cz, Math.PI / 2);
+        gp.userData.topKeep = true; gp.renderOrder = 4;
+        addCollider(px, cz, 0.16, 1.0);
+        box(g, 0.12, 2.5, 0.1, mat(TRIM, 0.45, 0.4), px, 1.25,
+          cz > 0 ? 1.03 : -1.03).userData.topKeep = true;
+      });
+      var transom = plane(g, 2.0, 0.28, scaleGlassM, px, 2.56, 0, Math.PI / 2);
+      transom.userData.topKeep = true; transom.renderOrder = 4;
+      animatedDoor('annex-lobby-a', px, 1.0, 1.0, 1.6, OAK,
+        { baseRy: -Math.PI / 2, cx: px, cz: 0.5, glass: true, trigger: 1.5 });
+      animatedDoor('annex-lobby-b', px, -1.0, 1.0, -1.6, OAK,
+        { baseRy: Math.PI / 2, cx: px, cz: -0.5, glass: true, trigger: 1.5 });
+    })();
+    /* entrance: framed animated glass double door + steps + canopy */
+    [-1.13, 1.13].forEach(function (cz) {
+      box(g, 0.14, 2.5, 0.1, mat(TRIM, 0.45, 0.4), r.minX, 1.25, cz)
+        .userData.topKeep = true;
+    });
+    box(g, 0.14, 0.12, 2.36, mat(TRIM, 0.45, 0.4), r.minX, 2.48, 0)
+      .userData.topKeep = true;
+    animatedDoor('annex-entrance-l', r.minX, -1.1, 1.1, 1.6, OAK,
+      { glass: true, baseRy: Math.PI / 2, cx: r.minX, cz: -0.55, trigger: 1.9 });
+    animatedDoor('annex-entrance-r', r.minX, 1.1, 1.1, -1.6, OAK,
+      { glass: true, baseRy: -Math.PI / 2, cx: r.minX, cz: 0.55, trigger: 1.9 });
+    [0, 1, 2].forEach(function (i) {
+      box(g, 0.55, 0.14, 3.6, mat(0xcfc8b8, 0.9), r.minX - 0.55 - i * 0.5, 0.02 - i * 0.045, 0);
+    });
+    box(g, 2.2, 0.14, 4.6, mat(0x2b3442, 0.5, 0.4), r.minX - 1.1, 2.95, 0);
+    box(g, 2.2, 0.07, 4.6, mat(0xf5b93f, 0.5, 0.4), r.minX - 1.1, 2.85, 0);
+    plane(g, 3.4, 0.8, signPlane('Annex Building ' + (bi + 1), 'Agent offices only',
+      '#0e7c86', 3.4, 0.8), r.minX - 0.16, 2.9, 0, -Math.PI / 2);
+    roomTopSign(g, 'Annex Building ' + (bi + 1), 'Agent offices only', '#0e7c86',
+      cx0, 3.1, 0, null, 6);
+    /* lobby: desk, sofa, plant, camera */
+    rbox(g, 0.95, 1.08, 2.6, 0.06, mat(0x2b3242, 0.7), r.minX + 3.4, 0.54, 3.2);
+    rbox(g, 1.1, 0.08, 2.8, 0.03, mat(OAK, 0.5), r.minX + 3.4, 1.12, 3.2);
+    addCollider(r.minX + 3.4, 3.2, 1.2, 2.9);
+    sofa(g, r.minX + 1.6, -6, Math.PI / 2, 0x51606f, 2.3);
+    addCollider(r.minX + 1.6, -6, 1.1, 2.5);
+    plant(g, r.minX + 0.8, -11.3, 1.0); addCollider(r.minX + 0.8, -11.3, 0.6, 0.6);
+    plant(g, r.minX + 0.8, 11.3, 1.0); addCollider(r.minX + 0.8, 11.3, 0.6, 0.6);
+    cameraUnit(g, r.minX + 0.7, 2.85, 3.5, Math.atan2(4, -3.5),
+      'CAM \u00b7 Annex ' + (bi + 1) + ' Lobby');
+    /* parking lot north of the annex: bays + parked cars */
+    var lot = { minX: r.minX + 2, maxX: r.maxX - 2, minZ: -15.4, maxZ: -13.0 };
+    box(g, lot.maxX - lot.minX, 0.06, lot.maxZ - lot.minZ, mat(0x3c434c, 0.95),
+      (lot.minX + lot.maxX) / 2, -0.17, (lot.minZ + lot.maxZ) / 2);
+    for (var b = 0; b <= bld.parkingBays; b++)
+      box(g, 0.08, 0.02, 2.3, offsetMat(WHITE, -4),
+        lot.minX + 0.4 + b * ((lot.maxX - lot.minX - 0.8) / Math.max(1, bld.parkingBays)),
+        -0.13, (lot.minZ + lot.maxZ) / 2);
+    roomTopSign(g, 'Annex Parking', bld.parkingBays + ' bays', '#51606f',
+      (lot.minX + lot.maxX) / 2, 1.6, -14.2, null, 4.2);
+    /* parked cars for this annex's agents, one per occupied room */
+    var carCols = [0xb91c1c, 0x1d4ed8, 0xe5e7eb, 0x374151, 0x0e7c86, 0xf59e0b];
+    AGENTS.filter(function (a) { return !a.deskIndex && a.buildingId === bld.id; })
+      .slice(0, bld.parkingBays).forEach(function (a, ci) {
+        var bayW = (lot.maxX - lot.minX - 0.8) / Math.max(1, bld.parkingBays);
+        var carX = lot.minX + 0.4 + bayW * (ci + 0.5), carZ = -14.2;
+        var cg = new THREE.Group(); cg.position.set(carX, -0.14, carZ);
+        cg.rotation.y = Math.PI / 2; g.add(cg);
+        rbox(cg, 2.1, 0.5, 1.7, 0.12, mat(carCols[ci % carCols.length], 0.35, 0.4), 0, 0.5, 0);
+        rbox(cg, 1.2, 0.5, 1.55, 0.12, mat(0x18222e, 0.25, 0.4), -0.1, 0.95, 0);
+        [[0.7, 0.8], [0.7, -0.8], [-0.7, 0.8], [-0.7, -0.8]].forEach(function (wp) {
+          var tyre = cyl(cg, 0.3, 0.3, 0.2, mat(0x14171c, 0.85), wp[0], 0.3, wp[1], 14);
+          tyre.rotation.x = Math.PI / 2;
+        });
+      });
+  }
+  var builtPathEndX = null;
+  function buildCampusPaths() {
+    if (!campusGroup) { campusGroup = new THREE.Group(); scene.add(campusGroup); }
+    var g = campusGroup;
+    /* courtyard walk path: main entrance -> south path -> annex */
+    var last = SCALING.buildings[SCALING.buildings.length - 1];
+    var endX = last.rect.minX - 3;
+    if (builtPathEndX === endX) return;
+    builtPathEndX = endX;
+    box(g, 3.0, 0.05, 13.8, offsetMat(0xd8cfc0, -1), -25.5, -0.1, 6.9);
+    box(g, endX + 25.5 + 3, 0.05, 3.0, offsetMat(0xd8cfc0, 0),
+      (-25.5 + endX) / 2, -0.1, 13.8);
+    SCALING.buildings.slice(1).forEach(function (bld) {
+      box(g, 3.0, 0.05, 13.8, offsetMat(0xd8cfc0, -1), bld.rect.minX - 3, -0.1, 6.9);
+      /* zebra crossing where the path meets the annex forecourt */
+      for (var zi = 0; zi < 4; zi++)
+        box(g, 0.55, 0.03, 2.6, offsetMat(0xf3f4f6, -4),
+          bld.rect.minX - 4.6 + zi * 1.05, -0.06, 13.8);
+    });
+    roomTopSign(g, 'Campus Path', 'Main \u2194 Annex', '#51606f',
+      (-25.5 + endX) / 2, 2.2, 13.8, null, 4.6);
+    /* path lamps + hedges, clear of the walk lane */
+    for (var lx = -20; lx < endX; lx += 14) {
+      cyl(g, 0.05, 0.07, 3.2, mat(0x374151, 0.5, 0.5), lx, 1.6, 15.6);
+      sph(g, 0.16, new THREE.MeshLambertMaterial({ color: 0xfff3d6,
+        emissive: 0xffdf9e, emissiveIntensity: 1.2 }), lx, 3.3, 15.6);
+      rbox(g, 5.5, 0.5, 0.5, 0.16, mat(0x357a40, 0.95), lx + 5, 0.1, 12.1);
+    }
+  }
+  if (SCALING.campus) {
+    SCALING.buildings.slice(1).forEach(buildAnnexBuilding);
+    buildCampusPaths();
+  }
+  /* Upper floor: slab, corridor, furnished rooms (buildRoom already
+     placed agents/empty rooms at floor height), windows, doors,
+     staircase flight from the floor below, landing, railings. */
+  function buildUpperFloor(floor) {
+    if (builtFloors[floor]) return;
+    builtFloors[floor] = true;
+    var Y = (floor - 1) * SCALING_STD.floorHeightM;
+    var g = new THREE.Group(); scene.add(g);
+    floorGroups[floor] = g;
+    var rooms = SLOTS.filter(function (p) { return p.floor === floor; });
+    /* slab with stairwell opening over the flight below (x 11.8..18.4,
+       z -2.2..-0.45, full headroom over the 1.5m flight): pieces around it */
+    /* Opaque packed slab covering the floor below (top-open dollhouse
+       above it). Top sits slabTopGapM below floor level and the
+       underside >=0.06m above the ceiling: no coplanar z-fighting. */
+    var slabY = Y - RENDER_STABILITY.slabTopGapM - RENDER_STABILITY.slabThicknessM / 2;
+    box(g, 34.0, 0.18, 24.4, mat(0xc8a173, 0.9), -5.2, slabY, 0);
+    box(g, 3.8, 0.18, 24.4, mat(0xc8a173, 0.9), 20.3, slabY, 0);
+    box(g, 6.6, 0.18, 10.0, mat(0xc8a173, 0.9), 15.1, slabY, -7.2);
+    box(g, 6.6, 0.18, 12.65, mat(0xc8a173, 0.9), 15.1, slabY, 5.875);
+    if (floor === 2) /* packed roof cover over the meeting wing too */
+      box(g, 5.8, 0.18, 4.8, mat(0x8a7f68, 0.9), 24.7, slabY, 0);
+    /* outer walls with real windows (2 per room + corridor ends) */
+    [-1, 1].forEach(function (side) {
+      /* windows for EVERY upper slot (facade complete even where a
+         room is not built yet), matched inside/outside */
+      var ops = [];
+      [-18, -9.5, -0.5, 8.5, 17.5].forEach(function (cx) {
+        ops.push({ cx: cx - 2.2, w: 1.6 }, { cx: cx + 2.2, w: 1.6 });
+      });
+      windowWallX(g, -22, 22, side * 12, Y, ops);
+    });
+    windowWallZ(g, -12, 12, -22, Y, [{ cz: -7, w: 1.6 }, { cz: 7, w: 1.6 }], null);
+    /* East wall: room windows plus the staircase/landing window at
+       the corridor end — real see-through glass with the same
+       packed frame/sill/header/mullions, facing east toward the
+       annex/courtyard side (windowWallZ glass is depthWrite-off
+       and floor-tagged, so no flicker / top-view mismatch). */
+    windowWallZ(g, -12, 12, STAIRCASE_WINDOW.wallX, Y,
+      [{ cz: -7, w: 1.6 },
+       { cz: STAIRCASE_WINDOW.centerZ, w: STAIRCASE_WINDOW.widthM },
+       { cz: 7, w: 1.6 }], null);
+    /* partitions + corridor walls + animated doors */
+    [-14, -5, 4, 13].forEach(function (px) {
+      segWall(g, px, -7, T, 10, Y); segWall(g, px, 7, T, 10, Y);
+    });
+    [-1, 1].forEach(function (side) {
+      var centers = rooms.filter(function (p) { return p.side === side; })
+        .map(function (p) { return p.cx; });
+      /* both rooms nearest the staircase always have a door gap,
+         even before an agent occupies them */
+      STAIR_SIDE_ROOMS.filter(function (s) { return s.side === side; })
+        .forEach(function (s) {
+          if (centers.indexOf(s.cx) < 0) centers.push(s.cx);
+        });
+      corridorWall(g, -22, 22, side * 2, Y, centers);
+    });
+    rooms.forEach(function (p) { roomDoor(p, 'floor' + floor + '-room-' + (p.index + 1)); });
+    STAIR_SIDE_ROOMS.forEach(function (s) {
+      var occupied = rooms.some(function (p) {
+        return p.cx === s.cx && p.side === s.side;
+      });
+      if (!occupied)
+        roomDoor({ cx: s.cx, side: s.side, y: Y },
+          'floor' + floor + '-stair-room-' + (s.side < 0 ? 'n' : 's'));
+    });
+    /* corridor camera + plants + sign */
+    cameraUnit(g, -20.5, Y + 2.85, 1.4, Math.atan2(20, -1.4),
+      'CAM \u00b7 Floor ' + floor + ' Corridor');
+    /* staircase cam above the landing at this floor's ceiling
+       height, looking down the flight (staircaseCctvFrame) */
+    var stairCam = staircaseCctvFrame(floor);
+    cameraUnit(g, stairCam.pos.x, stairCam.pos.y, stairCam.pos.z,
+      Math.atan2(stairCam.look.x - stairCam.pos.x,
+        stairCam.look.z - stairCam.pos.z),
+      'CAM \u00b7 Staircase Floor ' + floor);
+    plant(g, -20.9, -1.25, 0.9, Y); addCollider(-20.9, -1.25, 0.55, 0.55, Y);
+    plant(g, 20.9, 1.25, 0.9, Y); addCollider(20.9, 1.25, 0.55, 0.55, Y);
+    roomTopSign(g, 'Floor ' + floor, 'Agent offices', '#51606f', 0, Y + 3.0, 0, null, 5);
+    /* staircase flight from floor below: 12 steps rising east along
+       the hallway north lane, landing, railings both sides */
+    var sg = new THREE.Group(); scene.add(sg);
+    var baseY = Y - SCALING_STD.floorHeightM;
+    for (var s2 = 0; s2 < 12; s2++) {
+      var topY = baseY + (s2 + 1) * (SCALING_STD.floorHeightM / 12);
+      box(sg, 0.46, topY - baseY, STAIRWELL.widthM, mat(0x8a939e, 0.85),
+        12.35 + s2 * 0.46, (baseY + topY) / 2, STAIRWELL.centerZ);
+    }
+    box(sg, 1.5, 0.16, STAIRWELL.widthM, mat(0x8a939e, 0.85), 18.05, Y - 0.08, STAIRWELL.centerZ);
+    [-1.92, STAIRWELL.southRailZ].forEach(function (rz) {
+      var rail = box(sg, 6.1, 0.06, 0.06, mat(STEEL, 0.4, 0.6), 15.1, baseY + 2.75, rz);
+      rail.rotation.z = Math.atan2(SCALING_STD.floorHeightM, 5.52);
+      for (var b = 0; b < 6; b++)
+        box(sg, 0.05, 1.0, 0.05, mat(STEEL, 0.4, 0.6),
+          12.6 + b * 1.0, baseY + 0.9 + b * 0.6, rz);
+      /* stairwell guard on the upper floor: south guard stops at
+         guardMaxX so the landing exit into the corridor stays open */
+      if (rz === -1.92) box(g, 6.6, 0.06, 0.06, mat(STEEL, 0.4, 0.6), 15.1, Y + 1.0, -2.15);
+      else box(g, 3.8, 0.06, 0.06, mat(STEEL, 0.4, 0.6), 15.0, Y + 1.0, STAIRWELL.guardZ);
+    });
+    roomTopSign(sg, 'Stairs \u2191 Floor ' + floor, '', '#f5b93f',
+      14.7, baseY + 3.1, STAIRWELL.centerZ, null, 3.6);
+    /* stair colliders: THIN rail colliders only (fat ones + the
+       corridor-wall colliders left ~0.1m of free centre lane and the
+       player could not climb). South rail covers the flight, not the
+       landing exit; upper guard blocks falling into the opening from
+       the corridor, with the exit gap east of guardMaxX. */
+    addCollider(14.6, STAIRWELL.southRailZ, 5.0, 0.08, baseY);
+    addCollider(15.0, STAIRWELL.guardZ, 3.8, 0.08, Y); /* gap west: entry to next flight; gap east: landing exit */
+  }
+  if (SCALING.strategy === 'floor')
+    for (var fl = 2; fl <= SCALING.floors; fl++) buildUpperFloor(fl);
+  /* Floor cutaway: NO both-floors view (transparent slab bottom).
+     Selected floor top-open; building layers below stay present as
+     packed walls under the opaque slab; only the selected floor's
+     rooms/agents show in Top View (walk always shows the real
+     building). Agents matched by current height. */
+  function setFloorView(state) {
+    state = Math.max(1, Math.min(SCALING.floors || 1, Number(state) || 1));
+    floorView = state;
+    var walk = typeof viewMode !== 'undefined' && viewMode === 'walk';
+    Object.keys(floorGroups).forEach(function (f) {
+      floorGroups[f].visible = walk || floorVisible(state, +f);
+    });
+    SLOTS.forEach(function (pl, slot) {
+      if (roomGroups[slot])
+        roomGroups[slot].visible = walk || pl.floor === state;
+    });
+    if (typeof topBlend !== 'undefined' && typeof applyTopBlend === 'function')
+      applyTopBlend(topBlend); /* packed walls below, top-open selected floor */
+    if (typeof animatedAgents !== 'undefined') animatedAgents.forEach(function (an) {
+      var y = an.baseY || 0;
+      try { y = agentWorldPos(an).y; } catch (e) {}
+      var fl = Math.max(1, Math.round(y / SCALING_STD.floorHeightM) + 1);
+      an.group.visible = walk || fl === state || !!an.offlineHidden;
+      if (an.offlineHidden) an.group.visible = false;
+    });
+    return floorView;
+  }
   var movingCars = [];
   /* ===== CITY COORDINATE PLAN (single source of truth, metres) =====
      Roads sit in the gaps between plots; footpaths separate road from plot.
@@ -2269,26 +2729,15 @@ export function startOffice(CFG) {
      East road x[35,42]. Lane centrelines: south z=17.75 / 21.25,
      east x=42.75 / 46.25. Moving cars stay inside their road segment and
      never enter junction squares, plots, parking or footpaths. */
+  /* City shifts east with the campus: east road, footpaths, junction
+     and east towers move by the scaling plan's neighbour shift so the
+     annex buildings never overlap roads or neighbours. */
+  var CITY_PLAN = cityPlanFor(SCALING);
+  var EAST_SHIFT = CITY_PLAN.shift;
+  var EAST_ROAD_X = CITY_PLAN.eastRoadX;
   var CITY = {
-    roads: [ {n:'south',x1:-38,x2:64,z1:16,z2:23}, {n:'north',x1:-38,x2:48,z1:-24,z2:-17},
-             {n:'west',x1:-38,x2:-31,z1:-24,z2:23}, {n:'east',x1:41,x2:48,z1:-24,z2:44} ],
-    footpaths: [ {x1:-38,x2:48,z1:14.8,z2:16}, {x1:-38,x2:48,z1:23,z2:24.2},
-                 {x1:-38,x2:48,z1:-17,z2:-15.8}, {x1:-38,x2:48,z1:-25.2,z2:-24},
-                 {x1:-31,x2:-29.8,z1:-24,z2:23}, {x1:-39.2,x2:-38,z1:-24,z2:23},
-                 {x1:39.8,x2:41,z1:-24,z2:23}, {x1:48,x2:49.2,z1:-24,z2:23} ],
-    plots: [ {n:'HQ',x1:-29.8,x2:39.8,z1:-15.8,z2:14.8},
-             {n:'park',x1:-29.5,x2:-8.5,z1:25,z2:42},
-             {n:'towerN1',x1:-26.5,x2:-7.5,z1:-42.5,z2:-26.5},
-             {n:'towerN2',x1:-6,x2:14,z1:-43,z2:-27},
-             {n:'towerN3',x1:15.5,x2:32.5,z1:-42.5,z2:-26.5},
-             {n:'towerW1',x1:-57,x2:-40,z1:-15,z2:3},
-             {n:'towerW2',x1:-56.5,x2:-40.5,z1:6,z2:22},
-             {n:'towerE1',x1:49.5,x2:67.5,z1:-16.5,z2:0.5},
-             {n:'towerE2',x1:50,x2:67,z1:26,z2:42},
-             {n:'towerS1',x1:-4,x2:16,z1:26,z2:43},
-             {n:'towerS2',x1:16.5,x2:33.5,z1:26.5,z2:43.5} ],
-    lanes: [ {axis:'x',at:17.75,dir:1,min:-29,max:39}, {axis:'x',at:21.25,dir:-1,min:-29,max:39},
-             {axis:'z',at:42.75,dir:-1,min:-15,max:14}, {axis:'z',at:46.25,dir:1,min:-15,max:14} ],
+    roads: CITY_PLAN.roads, footpaths: CITY_PLAN.footpaths,
+    plots: CITY_PLAN.plots, lanes: CITY_PLAN.lanes,
     bays: [], heights: { ground:-0.30, plot:-0.22, road:-0.16, parking:-0.14,
       footpath:-0.10, marking:-0.11, floor:0.02, rug:0.07 }
   };
@@ -2363,8 +2812,8 @@ export function startOffice(CFG) {
       ctx.fillStyle = 'rgba(255,255,255,0.7)'; ctx.fillRect(0, 8, w, 6); ctx.fillRect(0, h - 14, w, 6);
     });
     streetTex.wrapS = THREE.RepeatWrapping; streetTex.repeat.set(3, 1);
-    box(scene, 102, 0.06, 7, new THREE.MeshLambertMaterial({ map: streetTex }), 13, -0.19, 19.5);
-    box(scene, 102, 0.08, 1.2, mat(0xb9b2a2, 0.95), 13, -0.14, 15.4);
+    box(scene, 102 + EAST_SHIFT, 0.06, 7, new THREE.MeshLambertMaterial({ map: streetTex, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }), 13 + EAST_SHIFT / 2, -0.19, 19.5);
+    box(scene, 102 + EAST_SHIFT, 0.08, 1.2, offsetMat(0xb9b2a2, 2), 13 + EAST_SHIFT / 2, -0.14, 15.4);
     /* trees around the building */
     function tree(x, z, sc) {
       var g = new THREE.Group(); g.position.set(x, -0.22, z); g.scale.setScalar(sc); scene.add(g);
@@ -2389,8 +2838,8 @@ export function startOffice(CFG) {
       return g;
     }
     [[-23.5, -14.9, 1.0], [-27, 12.2, 0.9], [-15, -14.9, 1.15], [-3, -14.9, 1.0], [9, -14.9, 1.1],
-     [20, -14.9, 1.0], [-15, 13.8, 0.85], [2, 13.8, 0.9], [16, 13.8, 0.85], [26, -13.2, 1.0], [26, 13.2, 0.95],
-     [-28.5, -13.5, 0.95], [37.5, -13.2, 0.9], [37.5, 13.2, 0.9]
+     [20, -14.9, 1.0], [-15, -14.9, 0.85], [2, -14.9, 0.9], [16, -14.9, 0.85], [26, -13.2, 1.0],
+     [-28.5, -13.5, 0.95], [EAST_ROAD_X - 3.5, -13.2, 0.9], [EAST_ROAD_X - 3.5, 13.2, 0.9]
     ].forEach(function (t) { tree(t[0], t[1], t[2]); });
 
     /* ---- cars: moving traffic, parked agent cars, owner premium car ---- */
@@ -2432,7 +2881,7 @@ export function startOffice(CFG) {
        lane keeps a constant >=11m gap; cars wrap inside their segment and
        never enter junctions, plots or parking. */
     CITY.lanes.forEach(function (lane, li) {
-      var count = lane.axis === 'x' ? 4 : (lane.at < 38 ? 0 : 2); /* northbound east lane = turning cars */
+      var count = lane.axis === 'x' ? 4 : 2;
       var span = lane.max - lane.min;
       for (var ci = 0; ci < count; ci++) {
         var car = makeCar(trafficColors[(li * 3 + ci) % trafficColors.length], ci % 3 === 0, false);
@@ -2452,7 +2901,8 @@ export function startOffice(CFG) {
     });
     /* parked cars: LEFT row north of meeting room, RIGHT row south
        of meeting room (mirrored); owner bay stays west by door */
-    var bayNames = AGENTS.map(function (a) { return a.project; }).slice(0, 6);
+    var bayNames = AGENTS.filter(function (a) { return !a.deskIndex && a.roomSlot < 6; })
+      .map(function (a) { return a.project; }).slice(0, 6);
     var leftSlots = [-10.2, -7.05, -3.9], rightSlots = [3.9, 7.05, 10.2];
     var leftCount = Math.ceil(bayNames.length / 2);
     bayNames.forEach(function (name, i) {
@@ -2488,7 +2938,8 @@ export function startOffice(CFG) {
     [-1.5, 1.5].forEach(function (dx) { cyl(scene, 0.04, 0.04, 1.1, mat(CHARCOAL, 0.5, 0.5), -26.75 + dx, 0.4, 9.55); });
     plane(scene, 3.6, 0.71, texMat(mdTex, true), -26.75, 1.25, 9.55, Math.PI);
     /* street lights along the road */
-    for (var lx = -36; lx <= 36; lx += 12) {
+    for (var lx = -36; lx <= 36 + EAST_SHIFT; lx += 12) {
+      if (Math.abs(lx + 25.5) < 3) continue; /* campus path connector */
       cyl(scene, 0.07, 0.09, 4.7, mat(0x374151, 0.5, 0.5), lx, 2.25, 15.4);
       box(scene, 0.09, 0.09, 1.5, mat(0x374151, 0.5, 0.5), lx, 4.6, 16.15);
       box(scene, 0.34, 0.1, 0.55, new THREE.MeshLambertMaterial({
@@ -2508,34 +2959,34 @@ export function startOffice(CFG) {
         ctx.fillRect(0, 8, w, 6); ctx.fillRect(0, h - 14, w, 6);
       });
       tex.wrapS = THREE.RepeatWrapping; tex.repeat.set(Math.max(1, Math.round((vertical ? dep : wdt) / 28)), 1);
-      var m = box(scene, wdt, 0.06, dep, new THREE.MeshLambertMaterial({ map: tex }), x, -0.19, z);
+      var m = box(scene, wdt, 0.06, dep, new THREE.MeshLambertMaterial({ map: tex, polygonOffset: true, polygonOffsetFactor: vertical ? 1 : 2, polygonOffsetUnits: vertical ? 1 : 2 }), x, -0.19, z);
       if (vertical) m.rotation.y = Math.PI / 2;
       m.receiveShadow = true;
       return m;
     }
     /* north street, west + east side streets (main road already south) */
-    roadPlane(86, 7, 5, -20.5, false);
-    box(scene, 86, 0.08, 1.2, mat(0xb9b2a2, 0.95), 5, -0.14, -16.4);
-    box(scene, 86, 0.08, 1.2, mat(0xb9b2a2, 0.95), 5, -0.14, -24.6);
+    roadPlane(86 + EAST_SHIFT, 7, 5 + EAST_SHIFT / 2, -20.5, false);
+    box(scene, 86 + EAST_SHIFT, 0.08, 1.2, offsetMat(0xb9b2a2, 2), 5 + EAST_SHIFT / 2, -0.14, -16.4);
+    box(scene, 86 + EAST_SHIFT, 0.08, 1.2, offsetMat(0xb9b2a2, 2), 5 + EAST_SHIFT / 2, -0.14, -24.6);
     roadPlane(47, 7, -34.5, -0.5, true);
-    box(scene, 1.2, 0.08, 47, mat(0xb9b2a2, 0.95), -30.4, -0.14, -0.5);
-    box(scene, 1.2, 0.08, 47, mat(0xb9b2a2, 0.95), -38.6, -0.14, -0.5);
-    roadPlane(68, 7, 44.5, 10, true);
-    box(scene, 1.2, 0.08, 68, mat(0xb9b2a2, 0.95), 40.4, -0.14, 10);
-    box(scene, 1.2, 0.08, 68, mat(0xb9b2a2, 0.95), 48.6, -0.14, 10);
-    box(scene, 102, 0.08, 1.2, mat(0xb9b2a2, 0.95), 13, -0.14, 23.6);
+    box(scene, 1.2, 0.08, 47, offsetMat(0xb9b2a2, 1), -30.4, -0.14, -0.5);
+    box(scene, 1.2, 0.08, 47, offsetMat(0xb9b2a2, 1), -38.6, -0.14, -0.5);
+    roadPlane(68, 7, EAST_ROAD_X + 3.5, 10, true);
+    box(scene, 1.2, 0.08, 68, offsetMat(0xb9b2a2, 1), EAST_ROAD_X - 0.6, -0.14, 10);
+    box(scene, 1.2, 0.08, 68, offsetMat(0xb9b2a2, 1), EAST_ROAD_X + 7.6, -0.14, 10);
+    box(scene, 102 + EAST_SHIFT, 0.08, 1.2, offsetMat(0xb9b2a2, 2), 13 + EAST_SHIFT / 2, -0.14, 23.6);
     /* junction: zebra crossings where east street meets the main road */
     for (var zi = 0; zi < 6; zi++) {
-      box(scene, 2.6, 0.03, 0.55, mat(0xf3f4f6, 0.9), 39.2, -0.125, 16.8 + zi * 1.08);
-      box(scene, 0.55, 0.03, 2.6, mat(0xf3f4f6, 0.9), 41.8 + zi * 1.08, -0.125, 14.6);
-      box(scene, 2.6, 0.03, 0.55, mat(0xf3f4f6, 0.9), -29.6, -0.125, 16.8 + zi * 1.08);
+      box(scene, 2.6, 0.03, 0.55, offsetMat(0xf3f4f6, -4), EAST_ROAD_X - 1.8, -0.125, 16.8 + zi * 1.08);
+      box(scene, 0.55, 0.03, 2.6, offsetMat(0xf3f4f6, -4), EAST_ROAD_X + 0.8 + zi * 1.08, -0.125, 14.6);
+      box(scene, 2.6, 0.03, 0.55, offsetMat(0xf3f4f6, -4), -29.6, -0.125, 16.8 + zi * 1.08);
     }
     /* traffic light at the junction */
-    cyl(scene, 0.06, 0.08, 3.6, mat(0x374151, 0.5, 0.5), 40.4, 1.7, 15.4);
-    box(scene, 0.34, 0.95, 0.3, mat(0x1c1f26, 0.6), 40.4, 3.63, 15.4);
+    cyl(scene, 0.06, 0.08, 3.6, mat(0x374151, 0.5, 0.5), EAST_ROAD_X - 0.6, 1.7, 15.4);
+    box(scene, 0.34, 0.95, 0.3, mat(0x1c1f26, 0.6), EAST_ROAD_X - 0.6, 3.63, 15.4);
     window.__trafficMats = [0xef4444, 0xf59e0b, 0x22c55e].map(function (c, i) {
       var m = new THREE.MeshLambertMaterial({ color: c, emissive: c, emissiveIntensity: i === 2 ? 1.6 : 0.12 });
-      sph(scene, 0.1, m, 40.4, 3.93 - i * 0.3, 15.58);
+      sph(scene, 0.1, m, EAST_ROAD_X - 0.6, 3.93 - i * 0.3, 15.58);
       return m;
     });
     /* ===== Proper four-way crossroads at east x south roads =====
@@ -2554,32 +3005,32 @@ export function startOffice(CFG) {
       });
       list.push(mats);
     }
-    trafficLight(48.6, 15.4, Math.PI, window.__lightsNS);
-    trafficLight(40.4, 23.6, 0, window.__lightsNS);
-    trafficLight(48.6, 23.6, Math.PI, window.__lightsEW);
+    trafficLight(EAST_ROAD_X + 7.6, 15.4, Math.PI, window.__lightsNS);
+    trafficLight(EAST_ROAD_X - 0.6, 23.6, 0, window.__lightsNS);
+    trafficLight(EAST_ROAD_X + 7.6, 23.6, Math.PI, window.__lightsEW);
     for (var zi2 = 0; zi2 < 6; zi2++) {
       /* east arm zebra + south arm zebra (west + north arms above) */
-      box(scene, 2.6, 0.03, 0.55, mat(0xf3f4f6, 0.9), 49.8, -0.125, 16.8 + zi2 * 1.08);
-      box(scene, 0.55, 0.03, 2.6, mat(0xf3f4f6, 0.9), 41.8 + zi2 * 1.08, -0.125, 24.6);
+      box(scene, 2.6, 0.03, 0.55, offsetMat(0xf3f4f6, -4), EAST_ROAD_X + 8.8, -0.125, 16.8 + zi2 * 1.08);
+      box(scene, 0.55, 0.03, 2.6, offsetMat(0xf3f4f6, -4), EAST_ROAD_X + 0.8 + zi2 * 1.08, -0.125, 24.6);
     }
     /* stop lines */
-    box(scene, 0.45, 0.03, 3.2, mat(0xffffff, 0.9), 38.6, -0.125, 17.75);
-    box(scene, 0.45, 0.03, 3.2, mat(0xffffff, 0.9), 50.4, -0.125, 21.25);
-    box(scene, 3.2, 0.03, 0.45, mat(0xffffff, 0.9), 46.25, -0.125, 13.8);
-    box(scene, 3.2, 0.03, 0.45, mat(0xffffff, 0.9), 42.75, -0.125, 25.4);
+    box(scene, 0.45, 0.03, 3.2, offsetMat(0xffffff, -4), EAST_ROAD_X - 2.4, -0.125, 17.75);
+    box(scene, 0.45, 0.03, 3.2, offsetMat(0xffffff, -4), EAST_ROAD_X + 9.4, -0.125, 21.25);
+    box(scene, 3.2, 0.03, 0.45, offsetMat(0xffffff, -4), EAST_ROAD_X + 5.25, -0.125, 13.8);
+    box(scene, 3.2, 0.03, 0.45, offsetMat(0xffffff, -4), EAST_ROAD_X + 1.75, -0.125, 25.4);
     /* lane arrows */
     function laneArrow(x, z, yaw) {
       var g = new THREE.Group(); g.position.set(x, -0.12, z); g.rotation.y = yaw; scene.add(g);
-      box(g, 1.5, 0.03, 0.34, mat(0xffffff, 0.9), -0.3, 0, 0);
-      var tip = cyl(g, 0.02, 0.52, 0.03, mat(0xffffff, 0.9), 0.75, 0, 0, 3);
+      box(g, 1.5, 0.03, 0.34, offsetMat(0xffffff, -4), -0.3, 0, 0);
+      var tip = cyl(g, 0.02, 0.52, 0.03, offsetMat(0xffffff, -4), 0.75, 0, 0, 3);
       tip.rotation.y = Math.PI / 2;
     }
-    laneArrow(35.5, 17.75, 0); laneArrow(53.5, 21.25, Math.PI);
-    laneArrow(46.25, 10.5, Math.PI / 2); laneArrow(42.75, 28.5, -Math.PI / 2);
+    laneArrow(EAST_ROAD_X - 5.5, 17.75, 0); laneArrow(EAST_ROAD_X + 12.5, 21.25, Math.PI);
+    laneArrow(EAST_ROAD_X + 5.25, 10.5, Math.PI / 2); laneArrow(EAST_ROAD_X + 1.75, 28.5, -Math.PI / 2);
     /* kerb ramps at the four corners */
-    [[40.4, 15.4], [48.6, 15.4], [40.4, 23.6], [48.6, 23.6]].forEach(function (c) {
+    [[EAST_ROAD_X - 0.6, 15.4], [EAST_ROAD_X + 7.6, 15.4], [EAST_ROAD_X - 0.6, 23.6], [EAST_ROAD_X + 7.6, 23.6]].forEach(function (c) {
       var ramp = box(scene, 1.1, 0.07, 1.1, mat(0xcac2ae, 0.95), c[0], -0.13, c[1]);
-      ramp.rotation.z = c[0] < 44 ? 0.1 : -0.1;
+      ramp.rotation.z = c[0] < EAST_ROAD_X + 3 ? 0.1 : -0.1;
       ramp.rotation.x = c[1] < 19 ? -0.1 : 0.1;
     });
     /* turning cars: eastbound approach -> left-turn arc -> northbound lane.
@@ -2588,12 +3039,12 @@ export function startOffice(CFG) {
     window.__turnCars = [];
     (function turningCars() {
       var pts = [];
-      for (var x = 30; x <= 40.25; x += 1.25) pts.push({ x: x, z: 17.75 });
+      for (var x = EAST_ROAD_X - 11; x <= EAST_ROAD_X - 0.75; x += 1.25) pts.push({ x: x, z: 17.75 });
       for (var ai = 1; ai <= 10; ai++) {
         var ang = Math.PI / 2 * (1 - ai / 10);
-        pts.push({ x: 40.25 + 2.5 * Math.cos(ang), z: 15.25 + 2.5 * Math.sin(ang) });
+        pts.push({ x: EAST_ROAD_X - 0.75 + 2.5 * Math.cos(ang), z: 15.25 + 2.5 * Math.sin(ang) });
       }
-      for (var z = 13.75; z >= -16; z -= 1.5) pts.push({ x: 42.75, z: z });
+      for (var z = 13.75; z >= -16; z -= 1.5) pts.push({ x: EAST_ROAD_X + 1.75, z: z });
       var cum = [0];
       for (var pi = 1; pi < pts.length; pi++)
         cum.push(cum[pi - 1] + Math.hypot(pts[pi].x - pts[pi - 1].x, pts[pi].z - pts[pi - 1].z));
@@ -2635,7 +3086,7 @@ export function startOffice(CFG) {
      [-24, 30.5, 0.85], [-14, 36.5, 0.9], [-24, 36.5, 0.9], [-14, 30.5, 0.85]
     ].forEach(function (t) { tree(t[0], t[1], t[2]); });
     /* hedges along HQ plot edges */
-    [[0, 14.55, 42, 0.5], [-24.6, 11.8, 0.5, 4.4]] /* west hedge removed: parking frontage */.forEach(function (hg) {
+    [[-24.6, 11.8, 0.5, 4.4]] /* no south hedge: campus path lane stays clear */.forEach(function (hg) {
       rbox(scene, hg[2], 0.55, hg[3], 0.18, mat(0x357a40, 0.95), hg[0], 0.12, hg[1]);
     });
     /* entrance canopy over the west lobby door */
@@ -2682,10 +3133,11 @@ export function startOffice(CFG) {
       var t = new THREE.Mesh(new THREE.BoxGeometry(wdt, hgt, dep), [m, m, roofM, roofM, m, m]);
       t.position.set(x, hgt / 2 - 0.22, z);
       t.castShadow = true; t.receiveShadow = true;
+      t.userData.neighbour = true; /* finished building: never top-scaled */
       scene.add(t);
-      /* plot slab + footpath edge */
-      box(scene, wdt + 4, 0.08, dep + 4, mat(0xb9b2a2, 0.95), x, -0.26, z);
-      box(scene, wdt + 2.6, 0.06, dep + 2.6, mat(0x7d9c6c, 1), x, -0.19, z);
+      /* plot slab + lawn, separated heights (no coplanar flicker) */
+      box(scene, wdt + 4, 0.08, dep + 4, offsetMat(0xb9b2a2, 4), x, -0.30, z).userData.neighbour = true;
+      box(scene, wdt + 2.6, 0.06, dep + 2.6, offsetMat(0x7d9c6c, 3), x, -0.20, z).userData.neighbour = true;
       /* parapet, rooftop AC + water tank */
       box(scene, wdt + 0.4, 0.55, 0.3, mat(0x8a939e, 0.85), x, hgt + 0.1, z - dep / 2);
       box(scene, wdt + 0.4, 0.55, 0.3, mat(0x8a939e, 0.85), x, hgt + 0.1, z + dep / 2);
@@ -2695,28 +3147,25 @@ export function startOffice(CFG) {
       box(scene, 1.4, 0.75, 1.2, mat(0x8a939e, 0.7), x + wdt / 4, hgt + 0.35, z + dep / 5);
       if (hgt > 17) cyl(scene, 1.05, 1.05, 1.5, mat(0x4b5563, 0.7), x + wdt / 3.2, hgt + 0.75, z - dep / 3.4, 16);
       /* entrance canopy facing the nearest street (south side) */
-      box(scene, 3.6, 0.16, 1.5, mat(0x2b3442, 0.5, 0.4), x, 2.7, z + dep / 2 + 0.7);
-      box(scene, 2.4, 2.5, 0.14, mat(0x24313f, 0.35, 0.3), x, 1.1, z + dep / 2 + 0.05);
+      box(scene, 3.6, 0.16, 1.5, mat(0x2b3442, 0.5, 0.4), x, 2.7, z + dep / 2 + 0.7).userData.neighbour = true;
+      box(scene, 2.4, 2.5, 0.14, mat(0x24313f, 0.35, 0.3), x, 1.1, z + dep / 2 + 0.05).userData.neighbour = true;
     }
     tower(-17, -34.5, 15, 12, 24, 'glass');
     tower(4, -35, 16, 13, 19, 'stone');
     tower(24, -34.5, 13, 12, 27, 'white');
     tower(-48.5, -6, 13, 14, 17, 'brick');
     tower(-48.5, 14, 12, 12, 12, 'stone');
-    tower(58.5, -8, 14, 13, 22, 'glass');
-    tower(58.5, 34, 13, 12, 15, 'white');
+    tower(58.5 + EAST_SHIFT, -8, 14, 13, 22, 'glass');
+    tower(58.5 + EAST_SHIFT, 34, 13, 12, 15, 'white');
     tower(6, 34.5, 16, 12, 18, 'stone');
     tower(25, 35, 13, 12, 13, 'brick');
-    /* distant city silhouette ring + soft clouds */
-    for (var si = 0; si < (isSoftwareGL ? 0 : 26); si++) {
-      var ang = si / 26 * Math.PI * 2;
-      var rr = 105 + (si % 5) * 9;
-      var sh = 14 + (si * 7) % 26;
-      var sil = box(scene, 12 + (si % 4) * 3, sh, 12,
-        new THREE.MeshLambertMaterial({ color: 0xa9bccb, transparent: true, opacity: 0.55 }),
-        Math.cos(ang) * rr, sh / 2 - 0.2, Math.sin(ang) * rr);
-      sil.rotation.y = -ang;
-    }
+    CITY_PLAN.extraTowers.forEach(function (t, ti) {
+      tower(t.x, t.z, t.w, t.d, t.h, ti % 2 ? 'white' : 'glass');
+    });
+    /* No distant silhouette ring: those plain transparent boxes read
+       as unfinished square blocks beside the buildings (user feedback)
+       and cost transparent overdraw. Finished neighbour towers +
+       clouds carry the skyline. */
     if (!isSoftwareGL) {
       var cloudTex = canvasTex(384, 160, function (ctx, w, h) {
         [[110, 95, 62], [190, 78, 78], [275, 95, 60], [150, 105, 52], [240, 105, 50]].forEach(function (puff) {
@@ -2799,10 +3248,17 @@ export function startOffice(CFG) {
   })();
 
   /* ================= Player / controls ================= */
-  var player = { x: -16.2, z: 1.55, yaw: -Math.PI / 2, pitch: -0.04, targetYaw: null };
+  var player = { x: -16.2, y: 0, z: 1.55, yaw: -Math.PI / 2, pitch: -0.04, targetYaw: null };
   var keys = {};
   var joyVec = { x: 0, y: 0, active: false };
   var autoWalk = false;
+  /* Second-finger sprint: joystick finger down + second finger
+     tap/hold = sprint until that finger lifts (Shift on desktop). */
+  var sprintTouch = createSecondFingerSprint();
+  function syncSprintUI() {
+    var joyEl = document.getElementById('joystick');
+    if (joyEl) joyEl.classList.toggle('sprint', sprintTouch.active());
+  }
   var reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   /* Top View is the opening view; Walk is the original first-person mode. */
   var viewMode = 'top';
@@ -2812,21 +3268,46 @@ export function startOffice(CFG) {
   var topCam = { target: new THREE.Vector3(2.4, 0, 0), azimuth: 1.38, elevation: 0.96, dist: 68 };
   var topVel = { az: 0, el: 0 };
   var topZoomVel = 0, lastTap = null, pendingPick = null;
-  var topWallMeshes = [], topHideMeshes = [];
+  var topWallMeshes = [], topHideMeshes = [], topWindowMeshes = [];
 
-  function collides(x, z) {
-    var r = 0.34;
+  function collides(x, z, y) {
+    var r = 0.34, py = y != null ? y : (player.y || 0);
     for (var i = 0; i < colliders.length; i++) {
       var c = colliders[i];
+      if (Math.abs((c.y || 0) - py) > 1.8) continue;
       if (x > c.minX - r && x < c.maxX + r && z > c.minZ - r && z < c.maxZ + r) return true;
     }
     return false;
   }
+  /* Ground height at a candidate spot: staircase ramp/landing when
+     in the stairwell, otherwise the player's current floor level.
+     Collision is tested at the CANDIDATE height so upper-floor walls
+     and doors apply exactly when the player reaches that floor. */
+  function playerGroundY(x, z) {
+    if (SCALING.strategy === 'floor') {
+      var gy = stairGroundY(x, z, player.y || 0, SCALING.floors);
+      if (gy != null) return gy;
+    }
+    var H = SCALING_STD.floorHeightM;
+    return Math.max(0, Math.min((SCALING.floors - 1) * H,
+      Math.round((player.y || 0) / H) * H));
+  }
   function movePlayer(dx, dz) {
-    if (!collides(player.x + dx, player.z)) player.x += dx;
-    if (!collides(player.x, player.z + dz)) player.z += dz;
-    player.x = Math.max(-24.6, Math.min(26.9, player.x));
-    player.z = Math.max(-11.55, Math.min(11.55, player.z));
+    /* substep so a fast frame / joystick flick cannot tunnel
+       through the rail or wall colliders beside the flight */
+    var steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / WALK_SPEED.substepM));
+    for (var i = 0; i < steps; i++) {
+      var sx = dx / steps, sz = dz / steps;
+      if (!collides(player.x + sx, player.z, playerGroundY(player.x + sx, player.z)))
+        player.x += sx;
+      if (!collides(player.x, player.z + sz, playerGroundY(player.x, player.z + sz)))
+        player.z += sz;
+      player.y = playerGroundY(player.x, player.z);
+    }
+    var maxX = SCALING.campus ? SCALING.campus.bounds.maxX - 0.4 : 26.9;
+    player.x = Math.max(SCALING.campus ? -27.2 : -24.6, Math.min(maxX, player.x));
+    player.z = Math.max(-11.55, Math.min(SCALING.campus ? 15.6 : 11.55, player.z));
+    player.y = playerGroundY(player.x, player.z);
   }
 
   window.addEventListener('keydown', function (e) {
@@ -2836,15 +3317,27 @@ export function startOffice(CFG) {
     if ((e.key === 'r' || e.key === 'R') && viewMode === 'top') resetTopView(true);
   });
   window.addEventListener('keyup', function (e) { keys[e.key.toLowerCase()] = false; });
+  window.addEventListener('blur', function () {
+    keys = {}; sprintTouch.reset(); syncSprintUI();
+  });
 
   /* Canvas pointers: Walk = drag to look. Top View = drag to pan, pinch to zoom. Tap selects in both. */
   var canvasPointers = {};
   var pinchState = null;
   function pointerCount() { return Object.keys(canvasPointers).length; }
   canvas.addEventListener('pointerdown', function (e) {
-    canvasPointers[e.pointerId] = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: Date.now(), moved: 0 };
+    var rec = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: Date.now(), moved: 0 };
+    if (viewMode === 'walk') {
+      /* Second finger while the joystick finger is down = sprint
+         hold. It is inert for look/pick so the camera cannot jump;
+         any extra walk finger is likewise inert (no pinch in walk). */
+      if (e.pointerType === 'touch' && sprintTouch.sprintStart(e.pointerId)) {
+        rec.sprint = true; syncSprintUI();
+      } else if (pointerCount() >= 1) rec.inert = true;
+    }
+    canvasPointers[e.pointerId] = rec;
     try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
-    if (pointerCount() === 2) {
+    if (viewMode === 'top' && pointerCount() === 2) {
       var pts = Object.keys(canvasPointers).map(function (k) { return canvasPointers[k]; });
       pinchState = { d: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y), dist: topCam.dist,
         midX: (pts[0].x + pts[1].x) / 2, midY: (pts[0].y + pts[1].y) / 2, lastDist: topCam.dist };
@@ -2857,6 +3350,7 @@ export function startOffice(CFG) {
     var dx = e.clientX - rec.x, dy = e.clientY - rec.y;
     rec.moved += Math.abs(dx) + Math.abs(dy);
     rec.x = e.clientX; rec.y = e.clientY;
+    if (rec.sprint || rec.inert) return; /* sprint finger never looks/pinches */
     if (camAnim) return;
     if (viewMode === 'top') {
       if (pointerCount() === 2 && pinchState) {
@@ -2864,7 +3358,7 @@ export function startOffice(CFG) {
         var d = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
         var midX = (pts[0].x + pts[1].x) / 2, midY = (pts[0].y + pts[1].y) / 2;
         if (d > 10 && pinchState.d > 10) {
-          var newDist = Math.max(3.2, Math.min(175, pinchState.dist * pinchState.d / d));
+          var newDist = Math.max(3.2, Math.min(340, pinchState.dist * pinchState.d / d));
           zoomTopToward(midX, midY, newDist);
           topZoomVel = Math.log(newDist / pinchState.lastDist) * 42;
           pinchState.lastDist = newDist;
@@ -2875,12 +3369,9 @@ export function startOffice(CFG) {
         return;
       }
       if (pointerCount() === 1 && rec.moved > 4) {
-        /* drag orbits a full 360 degrees around the office */
-        var dAz = -dx * 0.0055, dEl = dy * 0.0032;
-        topCam.azimuth += dAz;
-        topCam.elevation = Math.max(0.55, Math.min(1.25, topCam.elevation + dEl));
-        topVel.az = topVel.az * 0.6 + dAz * 42;
-        topVel.el = topVel.el * 0.6 + dEl * 42;
+        /* one-finger drag PANS the map (all the way to the annex);
+           orbit stays on the rotate buttons, Q/E and two fingers */
+        panTop(dx, dy);
       }
     } else if (followCam.active) {
       /* Drag to look around while following: orbit the follow cam
@@ -2900,7 +3391,9 @@ export function startOffice(CFG) {
     if (!rec) return;
     delete canvasPointers[e.pointerId];
     if (pointerCount() < 2) pinchState = null;
-    var wasTap = !cancelled && rec.moved < 9 && Date.now() - rec.t < 450 && pointerCount() === 0;
+    if (rec.sprint) { sprintTouch.end(e.pointerId); syncSprintUI(); }
+    var wasTap = !cancelled && !rec.sprint && !rec.inert &&
+      rec.moved < 9 && Date.now() - rec.t < 450 && pointerCount() === 0;
     if (wasTap && !camAnim) {
       if (viewMode === 'top') {
         var now = Date.now();
@@ -2931,7 +3424,7 @@ export function startOffice(CFG) {
     if (viewMode !== 'top' || camAnim) return;
     e.preventDefault();
     zoomTopToward(e.clientX, e.clientY,
-      Math.max(3.2, Math.min(175, topCam.dist * (e.deltaY > 0 ? 1.1 : 0.9))));
+      Math.max(3.2, Math.min(340, topCam.dist * (e.deltaY > 0 ? 1.1 : 0.9))));
     topFitted = false;
   }, { passive: false });
   function zoomTopToward(screenX, screenY, newDist) {
@@ -2947,7 +3440,7 @@ export function startOffice(CFG) {
       var ratio = newDist / oldDist;
       topCam.target.x = point.x + (topCam.target.x - point.x) * ratio;
       topCam.target.z = point.z + (topCam.target.z - point.z) * ratio;
-      topCam.target.y = 0;
+      clampTopTarget();
     }
     topCam.dist = newDist;
   }
@@ -2955,9 +3448,15 @@ export function startOffice(CFG) {
     if (viewMode !== 'top') return;
     topFitted = false;
     topZoomVel = 0;
-    var newDist = Math.max(3.2, Math.min(175, topCam.dist * factor));
+    var newDist = Math.max(3.2, Math.min(340, topCam.dist * factor));
     zoomTopToward(window.innerWidth / 2, window.innerHeight / 2, newDist);
     startCamAnim(topCameraPose(), 46, 1, 0.55);
+  }
+  function clampTopTarget() {
+    var b = CITY_PLAN.panBounds;
+    topCam.target.x = Math.max(b.minX, Math.min(b.maxX, topCam.target.x));
+    topCam.target.z = Math.max(b.minZ, Math.min(b.maxZ, topCam.target.z));
+    topCam.target.y = (floorView - 1) * SCALING_STD.floorHeightM;
   }
   function panTop(dx, dy) {
     var wpp = 2 * topCam.dist * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / window.innerHeight;
@@ -2965,9 +3464,7 @@ export function startOffice(CFG) {
     var right = new THREE.Vector3().crossVectors(fwd, new THREE.Vector3(0, 1, 0)).normalize();
     topCam.target.addScaledVector(right, -dx * wpp);
     topCam.target.addScaledVector(fwd, dy * wpp);
-    topCam.target.x = Math.max(-26, Math.min(26, topCam.target.x));
-    topCam.target.z = Math.max(-16, Math.min(16, topCam.target.z));
-    topCam.target.y = 0;
+    clampTopTarget();
     topFitted = false;
   }
 
@@ -2986,7 +3483,9 @@ export function startOffice(CFG) {
       if (viewMode === 'walk' && tappedId !== 'owner') {
         var tappedAn = null;
         animatedAgents.forEach(function (an) { if (an.agent.id === tappedId) tappedAn = an; });
-        if (tappedAn && tappedAn.greeting) { openTalk(tappedAn); return; }
+        if (tappedAn && tappedAn.greeting &&
+            sameFloorProximity(player, agentWorldPos(tappedAn),
+              BUBBLE_RULES.proximityRadius)) { openTalk(tappedAn); return; }
       }
       openDetail(tappedId);
     }
@@ -2999,7 +3498,16 @@ export function startOffice(CFG) {
     knob.style.transform = 'translate(calc(-50% + ' + dx + 'px), calc(-50% + ' + dy + 'px))';
   }
   joy.addEventListener('pointerdown', function (e) {
+    if (joyDrag && e.pointerId !== joyDrag.id) {
+      /* second finger on the joystick itself: sprint hold, and it
+         must not replace joyDrag (that would jump the knob) */
+      if (sprintTouch.sprintStart(e.pointerId)) syncSprintUI();
+      try { joy.setPointerCapture(e.pointerId); } catch (err) {}
+      e.preventDefault();
+      return;
+    }
     joyDrag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, moved: 0, t: Date.now() };
+    sprintTouch.moveStart(e.pointerId);
     joy.setPointerCapture(e.pointerId);
     e.preventDefault();
   });
@@ -3016,7 +3524,11 @@ export function startOffice(CFG) {
     setKnob(dx, dy);
   });
   function joyEnd(e) {
+    if (sprintTouch.isSprint(e.pointerId)) {
+      sprintTouch.end(e.pointerId); syncSprintUI(); return;
+    }
     if (!joyDrag || e.pointerId !== joyDrag.id) return;
+    sprintTouch.end(e.pointerId); syncSprintUI();
     var wasTap = joyDrag.moved < 9 && Date.now() - joyDrag.t < 450;
     joyDrag = null; joyVec.active = false; joyVec.x = 0; joyVec.y = 0;
     if (wasTap) {
@@ -3062,15 +3574,16 @@ export function startOffice(CFG) {
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { toast.classList.remove('show'); }, 2600);
   }
-  function teleport(x, z, yaw, label) {
-    player.x = x; player.z = z; player.yaw = yaw; player.pitch = -0.1; player.targetYaw = null;
+  function teleport(x, z, yaw, label, y) {
+    player.x = x; player.z = z; player.y = y || 0;
+    player.yaw = yaw; player.pitch = -0.1; player.targetYaw = null;
     setAutoWalk(false);
     closeRooms();
     if (label) showToast(label);
   }
   function goToAgent(a) {
-    if (viewMode === 'top') { closeRooms(); focusTop(a.cx, a.side * 7, a.project + ' room'); return; }
-    teleport(a.cx, a.side * 4.4, a.side < 0 ? 0 : Math.PI, a.project + ' room');
+    if (viewMode === 'top') { closeRooms(); focusTop(a.cx, a.side * 7, a.project + ' room', a.y); return; }
+    teleport(a.cx, a.side * 4.4, a.side < 0 ? 0 : Math.PI, a.project + ' room', a.y);
   }
   function goToPlace(name, cx, side, walkX, walkZ, walkYaw) {
     if (viewMode === 'top') { closeRooms(); focusTop(cx, side * 7, name); return; }
@@ -3241,6 +3754,7 @@ export function startOffice(CFG) {
     document.getElementById('talkReply').textContent = an.greeting;
     talkPanel.classList.add('open');
     detail.classList.remove('open');
+    lifeBubble(an, an.greeting, BUBBLE_RULES.showSec, 'talk');
   }
   function closeTalk() { talkPanel.classList.remove('open'); currentTalk = null; }
   document.getElementById('talkClose').addEventListener('click', closeTalk);
@@ -3276,16 +3790,25 @@ export function startOffice(CFG) {
   });
   function updateGreeting(t) {
     if (viewMode !== 'walk' || camAnim) { talkBtn.style.display = 'none'; return; }
+    /* cross-floor: an open talk panel closes, no Talk prompt through slab */
+    if (currentTalk && !sameFloorProximity(player,
+        agentWorldPos(currentTalk), BUBBLE_RULES.proximityRadius)) closeTalk();
     var nearest = null, nearestDist = 3.4;
     animatedAgents.forEach(function (an) {
-      if (!an.greeting || an.mode !== 'seated') return;
+      if (!an.greeting || an.mode !== 'seated' || an.agent.id === 'reception') return;
       var wp = agentWorldPos(an);
-      var d = Math.hypot(player.x - wp.x, player.z - wp.z);
+      var d = sameFloorProximity(player, wp, nearestDist)
+        ? Math.hypot(player.x - wp.x, (player.y || 0) - (wp.y || 0), player.z - wp.z)
+        : Infinity;
       if (d < nearestDist) { nearestDist = d; nearest = an; }
-      if (d < 2.7 && t > an.greetCooldownUntil && !talkPanel.classList.contains('open')) {
+      /* wave only when the player newly comes close, then cooldown */
+      var close = sameFloorProximity(player, wp, BUBBLE_RULES.greetingRadius);
+      if (edgeEntered(an.wasClose, close) && t > an.greetCooldownUntil &&
+          !talkPanel.classList.contains('open')) {
         an.greetUntil = t + 3.8;
-        an.greetCooldownUntil = t + 30;
+        an.greetCooldownUntil = t + BUBBLE_RULES.cooldownSec;
       }
+      an.wasClose = close;
     });
     talkTarget = nearest;
     if (nearest && !talkPanel.classList.contains('open')) {
@@ -3296,14 +3819,54 @@ export function startOffice(CFG) {
     }
   }
 
-  /* Live speech/think bubbles: nearest agent in Walk view talks/thinks
-     contextually (real task/activity lines from office-life.js), rotating
-     every few seconds, fading with distance, one at a time. */
+  /* Live speech/think bubbles are event-driven only (bubble gate in
+     office-life.js): proximity entry in Walk view, talk, arrival,
+     activity change with an audience, review, tour stop, permission.
+     No rotating/ambient bubbles, nothing constant in Top View. */
+  var bubbleGate = createBubbleGate();
+  function audienceFor(an, allowAgents) {
+    var wp = agentWorldPos(an);
+    var others = animatedAgents.filter(function (o) { return o !== an; })
+      .map(function (o) { return agentWorldPos(o); });
+    return bubbleAudience(wp, others, player, viewMode,
+      BUBBLE_RULES.audienceRadius, { allowAgents: !!allowAgents });
+  }
+  function eventBubble(an, text, kind, event, seconds, opts) {
+    if (!an || !text) return false;
+    var now = performance.now() / 1000;
+    var directed = event === 'talk' || event === 'review' || event === 'tour' ||
+      event === 'permission';
+    if (!bubbleGate.trigger(an.agent.id, event, now, {
+      audience: directed || audienceFor(an, opts && opts.allowAgents),
+      duration: seconds || BUBBLE_RULES.showSec,
+      cooldown: event === 'activity-change' || event === 'arrival'
+        ? BUBBLE_RULES.eventCooldownSec : BUBBLE_RULES.cooldownSec,
+      force: directed })) return false;
+    an.lifeBubble = { text: text, kind: kind || 'speech', event: event,
+      until: now + (seconds || BUBBLE_RULES.showSec) };
+    return true;
+  }
+  /* Top-view task/activity sprite: same gate, same audience rule.
+     No audience (incl. idle top view at load) -> stays hidden. */
+  function topEventBubble(an, event, seconds) {
+    if (!an || !an.bubble) return false;
+    var now = performance.now() / 1000;
+    if (!bubbleGate.trigger(an.agent.id, event, now, {
+      audience: audienceFor(an), duration: seconds || 6,
+      cooldown: BUBBLE_RULES.cooldownSec })) {
+      an.bubble.userData.eventBubbleUntil = 0;
+      an.bubble.visible = false; an.bubble.material.opacity = 0;
+      return false;
+    }
+    an.bubble.userData.eventBubbleUntil = now + (seconds || 6);
+    return true;
+  }
   function setSpeech(an, text, kind) {
     if (!an.speechBubble) return;
     if (an.speechLine === text && an.speechKind === kind) return;
     an.speechLine = text; an.speechKind = kind;
     var ctx = an.speechCanvas.getContext('2d'), w = 720, h = 270;
+    ctx.setTransform(0.75, 0, 0, 0.75, 0, 0);
     ctx.clearRect(0, 0, w, h);
     var think = kind === 'think';
     ctx.fillStyle = think ? 'rgba(235,245,255,0.97)' : 'rgba(255,255,255,0.97)';
@@ -3338,7 +3901,7 @@ export function startOffice(CFG) {
   }
   /* Receptionist behaviour: notices the walk player / director /
      agents entering or approaching her desk -> stands, waves, warm
-     rotating greeting bubble, then sits back to typing/phone. */
+     one greeting bubble for that arrival, then sits back to typing/phone. */
   var receptionState = { greetIdx: 0, until: 0, cooldownUntil: 0, lastT: 0 };
   function receptionAnim() {
     var found = null;
@@ -3357,23 +3920,35 @@ export function startOffice(CFG) {
     receptionState.cooldownUntil = t + 20;
     an.mode = 'standing';
     an.greetUntil = t + 4.5; /* wave */
-    an.lifeBubble = { text: text, until: performance.now() / 1000 + 6 };
+    /* greeting bubble only for this arrival/talk/tour event, then hides */
+    an.lifeBubble = null;
+    eventBubble(an, text, 'speech', force ? 'talk' : 'greeting', 6, { allowAgents: true });
     return true;
   }
   function updateReceptionist(dt, t) {
     receptionState.lastT = t;
     var an = receptionAnim();
     if (!an) return;
-    var near = false;
-    if (viewMode === 'walk' &&
-        Math.hypot(player.x - RECEPTIONIST.deskX, player.z - RECEPTIONIST.deskZ) < 4.6)
-      near = true;
-    if (!near) animatedAgents.forEach(function (other) {
+    /* greet only when someone newly comes to her: the walk-view player
+       entering reception range, or another agent arriving at her desk.
+       Standing nearby / passing in Top View does not retrigger her. */
+    var playerNear = viewMode === 'walk' &&
+      sameFloorProximity(player,
+        { x: RECEPTIONIST.deskX, z: RECEPTIONIST.deskZ, y: 0 },
+        BUBBLE_RULES.receptionRadius);
+    var agentNear = false;
+    animatedAgents.forEach(function (other) {
       if (other === an || other.mode === 'seated') return;
       var wp = agentWorldPos(other);
-      if (Math.hypot(wp.x - RECEPTIONIST.deskX, wp.z - RECEPTIONIST.deskZ) < 3.4) near = true;
+      if (sameFloorProximity(wp,
+          { x: RECEPTIONIST.deskX, z: RECEPTIONIST.deskZ, y: 0 },
+          BUBBLE_RULES.receptionAgentRadius)) agentNear = true;
     });
-    if (near) greetReceptionist(t, false);
+    if (edgeEntered(receptionState.playerWasNear, playerNear) ||
+        edgeEntered(receptionState.agentWasNear, agentNear))
+      greetReceptionist(t, false);
+    receptionState.playerWasNear = playerNear;
+    receptionState.agentWasNear = agentNear;
     if (t < receptionState.until) {
       an.mode = 'standing';
       an.stand = Math.min(1, an.stand + dt / 0.55);
@@ -3383,39 +3958,71 @@ export function startOffice(CFG) {
     }
   }
   function updateSpeech(t) {
-    if (directorTour) { /* tour bubbles, plus receptionist greeting */
-      var nowT = performance.now() / 1000;
+    var nowS = performance.now() / 1000;
+    if (directorTour) { /* tour bubbles are set by tour phases; reception
+         greeting (tour start event) renders while its timer runs */
       animatedAgents.forEach(function (an) {
-        if (an.agent.id === 'reception' && an.lifeBubble && nowT < an.lifeBubble.until)
+        if (an.agent.id === 'reception' && an.lifeBubble && nowS < an.lifeBubble.until)
           showSpeech(an, an.lifeBubble.text, 'speech', 1);
+        else if (an.agent.id === 'reception' && an.lifeBubble) {
+          an.lifeBubble = null; hideSpeech(an);
+        }
       });
       return;
     }
-    var nowS = performance.now() / 1000, lifeShown = false;
+    /* proximity entry (Walk view): nearest agent says ONE contextual
+       line — gaming invite, greeting, canteen/research line — only
+       when the player newly comes around them. Staying nearby does
+       not rotate lines; leaving and returning after cooldown may. */
+    if (viewMode === 'walk' && !camAnim && !talkPanel.classList.contains('open')) {
+      var nearest = null, nearestDist = BUBBLE_RULES.proximityRadius;
+      animatedAgents.forEach(function (an) {
+        if (an.agent.id === 'reception' || permWalkFor(an.agent)) return;
+        var wp = agentWorldPos(an);
+        var d = sameFloorProximity(player, wp, nearestDist)
+          ? Math.hypot(player.x - wp.x, (player.y || 0) - (wp.y || 0), player.z - wp.z)
+          : Infinity;
+        if (d < nearestDist) { nearestDist = d; nearest = an; }
+      });
+      animatedAgents.forEach(function (an) {
+        var isNear = an === nearest;
+        if (edgeEntered(an.wasNearPlayer, isNear)) {
+          var line = speechLines(an.agent, an.activity)[0];
+          if (line) eventBubble(an, line.text, line.kind, 'proximity');
+          if (an.mode === 'seated') an.greetUntil = t + 3.8; /* wave */
+        }
+        an.wasNearPlayer = isNear;
+      });
+    } else {
+      animatedAgents.forEach(function (an) { an.wasNearPlayer = false; });
+    }
+    /* gaming invite also when another agent newly comes around a
+       gaming agent, even without the player (someone is around).
+       First sample only records the audience, so office load with
+       neighbours already seated does not fire invites. */
     animatedAgents.forEach(function (an) {
+      if (an.activity !== 'gaming' && an.activity !== 'rest') { an.hadAudience = false; return; }
+      var aud = audienceFor(an, true);
+      if (edgeEntered(an.hadAudience, aud)) {
+        var line = speechLines(an.agent, an.activity)[0];
+        if (line) eventBubble(an, line.text, line.kind, 'proximity',
+          BUBBLE_RULES.showSec, { allowAgents: true });
+      }
+      an.hadAudience = aud;
+    });
+    /* render only bubbles whose event timer is still running */
+    animatedAgents.forEach(function (an) {
+      if (an.lifeBubble && (an.lifeBubble.event === 'proximity' ||
+            an.lifeBubble.event === 'greeting') &&
+          !sameFloorProximity(player, agentWorldPos(an),
+            BUBBLE_RULES.proximityRadius + 1.5)) {
+        an.lifeBubble = null; hideSpeech(an); return;
+      }
       if (an.lifeBubble && nowS < an.lifeBubble.until) {
-        showSpeech(an, an.lifeBubble.text, 'speech', 1); lifeShown = true;
+        showSpeech(an, an.lifeBubble.text, an.lifeBubble.kind || 'speech', 1);
       } else if (an.lifeBubble) { an.lifeBubble = null; hideSpeech(an); }
     });
-    if (lifeShown) return;
-    if (viewMode !== 'walk' || camAnim) {
-      animatedAgents.forEach(hideSpeech); return;
-    }
-    var nearest = null, nearestDist = 4.6;
-    animatedAgents.forEach(function (an) {
-      var wp = agentWorldPos(an);
-      var d = Math.hypot(player.x - wp.x, player.z - wp.z);
-      if (d < nearestDist) { nearestDist = d; nearest = an; }
-    });
-    animatedAgents.forEach(function (an) {
-      if (an !== nearest || permWalkFor(an.agent)) { hideSpeech(an); return; }
-      var lines = speechLines(an.agent, an.activity);
-      var line = lines[Math.floor(t / 4.2) % lines.length];
-      var fade = Math.max(0.25, Math.min(1, (4.6 - nearestDist) / 1.4));
-      showSpeech(an, line.text, line.kind, fade);
-    });
   }
-
   /* Activity feed: config agent states */
   var feedGrid = document.getElementById('feedGrid');
   var previewBtn = document.getElementById('previewBtn');
@@ -3542,7 +4149,8 @@ export function startOffice(CFG) {
   }
   function walkCameraPose() {
     var e = new THREE.Euler(player.pitch, player.yaw, 0, 'YXZ');
-    return { pos: new THREE.Vector3(player.x, 1.62, player.z),
+    return { pos: new THREE.Vector3(player.x,
+             stairEyeY(player.x, player.z, player.y || 0, SCALING.floors), player.z),
              quat: new THREE.Quaternion().setFromEuler(e) };
   }
   function walkFov() { return window.innerWidth < window.innerHeight ? 74 : 66; }
@@ -3576,7 +4184,8 @@ export function startOffice(CFG) {
     var left = -1 + 2 * ins.left / w, right = 1 - 2 * ins.right / w;
     var bottom = -1 + 2 * ins.bottom / h, top = 1 - 2 * ins.top / h;
     var corners = [];
-    [-23.6, 28.9].forEach(function (x) { [-13.6, 13.6].forEach(function (z) {
+    var fb = CITY_PLAN.fitBounds;
+    [fb.minX, fb.maxX].forEach(function (x) { [fb.minZ, fb.maxZ].forEach(function (z) {
       corners.push(new THREE.Vector3(x, 0, z));
       corners.push(new THREE.Vector3(x, TOP_WALL_HEIGHT, z));
     }); });
@@ -3593,7 +4202,7 @@ export function startOffice(CFG) {
       }
       return true;
     }
-    var lo = 18, hi = 150;
+    var lo = 18, hi = 320;
     if (fits(lo)) return lo;
     for (var i = 0; i < 26; i++) {
       var mid = (lo + hi) / 2;
@@ -3605,11 +4214,11 @@ export function startOffice(CFG) {
     var portrait = window.innerHeight >= window.innerWidth;
     topCam.azimuth = portrait ? Math.PI / 2 : 0.42;
     topCam.elevation = portrait ? 1.0 : 0.92;
-    topCam.target.set(2.4, 0, 0);
+    topCam.target.set(SCALING.campus ? (SCALING.campus.bounds.maxX - 22) / 2 : 2.4, 0, 0);
     topCam.dist = 62;
     applyCenterShift(62);
     topCam.dist = fitTopDist();
-    topCam.target.set(2.4, 0, 0);
+    topCam.target.set(SCALING.campus ? (SCALING.campus.bounds.maxX - 22) / 2 : 2.4, 0, 0);
     applyCenterShift(topCam.dist);
     topCam.dist = fitTopDist();
     lastFitDist = topCam.dist;
@@ -3622,16 +4231,16 @@ export function startOffice(CFG) {
     topVel.az = 0; topVel.el = 0;
     topCam.azimuth += step;
     if (topFitted) {
-      topCam.target.set(2.4, 0, 0);
+      topCam.target.set(SCALING.campus ? (SCALING.campus.bounds.maxX - 22) / 2 : 2.4, 0, 0);
       applyCenterShift(topCam.dist);
       topCam.dist = fitTopDist();
       lastFitDist = topCam.dist;
     }
     startCamAnim(topCameraPose(), 46, 1, 0.8);
   }
-  function focusTop(x, z, label) {
+  function focusTop(x, z, label, y) {
     topFitted = false;
-    topCam.target.set(x, 0, z);
+    topCam.target.set(x, y || 0, z);
     topCam.dist = Math.max(16, Math.min(36, lastFitDist * 0.44));
     applyCenterShift(topCam.dist);
     startCamAnim(topCameraPose(), 46, 1, 0.9);
@@ -3640,14 +4249,15 @@ export function startOffice(CFG) {
   function setView(mode) {
     if (mode === viewMode && !camAnim) return;
     viewMode = mode;
+    setFloorView(floorView);
     document.body.setAttribute('data-view', mode);
     topViewBtn.classList.toggle('active', mode === 'top');
     walkViewBtn.classList.toggle('active', mode === 'walk');
     topViewBtn.setAttribute('aria-pressed', mode === 'top' ? 'true' : 'false');
     walkViewBtn.setAttribute('aria-pressed', mode === 'walk' ? 'true' : 'false');
     hintEl.textContent = mode === 'top'
-      ? 'Drag to rotate 360\u00b0 \u00b7 Pinch or double-tap to zoom \u00b7 Two fingers to pan'
-      : 'Drag to look around \u00b7 WASD or joystick to walk \u00b7 Tap an agent for details';
+      ? 'Drag to move the map \u00b7 Pinch to zoom \u00b7 Rotate buttons turn 360\u00b0'
+      : 'Drag to look \u00b7 Joystick/WASD walk \u00b7 Hold 2nd finger or Shift to sprint';
     hintEl.style.opacity = '1';
     setAutoWalk(false);
     if (currentAgent) {
@@ -3660,14 +4270,9 @@ export function startOffice(CFG) {
     /* Walk load guard: cap pixel ratio while walking (still >2x, no visible
        blur) and restore full DPR in Top View. Camera-tile readbacks and
        laptop-screen redraws also slow down in Walk (see main loop). */
-    if (!isSoftwareGL) {
-      var wantRatio = mode === 'walk' ? Math.min(nativeRatio, 2.25) : nativeRatio;
-      if (wantRatio !== currentRatio) {
-        currentRatio = wantRatio;
-        renderer.setPixelRatio(currentRatio);
-        resize();
-      }
-    }
+    /* Pixel ratio is stable across Top/Walk: changing it reallocates
+       the drawing buffer and flashed a blank frame on every toggle.
+       Adaptive step-down (monotonic, main loop) is the only change. */
     if (mode === 'top') {
       if (topFitted) resetTopView(false);
       startCamAnim(topCameraPose(), 46, 1, 1.15);
@@ -3686,16 +4291,40 @@ export function startOffice(CFG) {
       var dyn = false, n = o;
       while (n) { if (n.userData && n.userData.dynamic) { dyn = true; break; } n = n.parent; }
       if (dyn) return;
-      if (o.userData.topKeep) return;
+      /* Neighbour buildings / city dressing are NEVER top-scaled or
+         hidden: scaling them turned finished towers into unfinished
+         2.5m square blocks beside the office (user feedback). */
+      if (o.userData.topKeep || o.userData.neighbour) return;
+      if (o.userData.topWindow) {
+        if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+        box3.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld);
+        var wBase = (o.userData.topWindow - 1) * SCALING_STD.floorHeightM;
+        var wH = Math.max(0.05, box3.max.y - box3.min.y);
+        topWindowMeshes.push({ o: o, origY: o.position.y, floor: o.userData.topWindow,
+          baseY: o.position.y - wH / 2,
+          low: Math.max(0.03, (TOP_WALL_HEIGHT - (box3.min.y - wBase)) / wH) });
+        return;
+      }
       if (o.userData.topHide) { topHideMeshes.push({ o: o, vis: o.visible }); return; }
       if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
       box3.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld);
-      if (!isFinite(box3.max.y) || box3.max.y <= 2.35) return;
-      if (box3.min.y < 0.25) {
-        var height = Math.max(0.1, box3.max.y - box3.min.y);
-        var targetH = TOP_WALL_HEIGHT; /* agent height + a bit */
-        topWallMeshes.push({ o: o, origY: o.position.y, low: Math.max(0.03, targetH / height) });
-      } else {
+      if (!isFinite(box3.max.y)) return;
+      /* Floor-aware local height: upper-floor furniture sits at y>=3.6
+         and must be judged against ITS floor, not the ground — the
+         old absolute test hid/scaled almost everything on floor 2. */
+      var floorBase = box3.min.y > 1.8
+        ? Math.round(box3.min.y / SCALING_STD.floorHeightM) * SCALING_STD.floorHeightM : 0;
+      var localMin = box3.min.y - floorBase, localMax = box3.max.y - floorBase;
+      var height = Math.max(0.1, box3.max.y - box3.min.y);
+      /* Only OFFICE walls/panels cut down to top-view height; headers
+         wholly above the cut line hide instead of floating. */
+      if (o.userData.wallKind && localMax > TOP_WALL_HEIGHT + 0.05 && localMin < 2.35) {
+        topWallMeshes.push({ o: o, origY: o.position.y,
+          baseY: o.position.y - height / 2,
+          floor: Math.round(floorBase / SCALING_STD.floorHeightM) + 1,
+          low: Math.max(0.03, (TOP_WALL_HEIGHT - localMin) / height) });
+      } else if (localMax > 3.0 || (o.userData.wallKind && localMin >= 2.35 && localMax > TOP_WALL_HEIGHT)) {
+        /* ceiling / parapet / headers above the cut wall line */
         topHideMeshes.push({ o: o, vis: o.visible });
       }
     });
@@ -3709,8 +4338,10 @@ export function startOffice(CFG) {
       if (!sp.userData.baseScale) sp.userData.baseScale = { x: sp.scale.x, y: sp.scale.y };
       sp.scale.set(sp.userData.baseScale.x * f, sp.userData.baseScale.y * f, 1);
       var distOk = !sp.userData.showBelowDist || topCam.dist < sp.userData.showBelowDist;
+      var eventOk = sp.userData.eventBubbleUntil == null ||
+        performance.now() / 1000 < sp.userData.eventBubbleUntil;
       sp.material.opacity = topBlend * signFade;
-      sp.visible = topBlend > 0.04 && signFade > 0.02 && distOk;
+      sp.visible = topBlend > 0.04 && signFade > 0.02 && distOk && eventOk;
     });
     animatedAgents.forEach(function (an) {
       an.label.scale.set((1.85 + topBlend * 3.9) * f, (0.435 + topBlend * 0.915) * f, 1);
@@ -3721,10 +4352,21 @@ export function startOffice(CFG) {
   }
   function applyTopBlend(b) {
     topBlend = b;
+    /* Packed dollhouse: only the OPEN floor's walls cut down; floors
+       below keep full-height packed walls under the opaque slab. */
+    var layers = floorLayerPlan(floorView, SCALING.floors || 1);
+    var openFloor = (layers.find(function (l) { return l.topOpen; }) || {}).floor || 1;
     topWallMeshes.forEach(function (rec) {
-      var f = 1 - b + b * rec.low;
+      var cut = (rec.floor || 1) === openFloor;
+      var f = cut ? 1 - b + b * rec.low : 1;
       rec.o.scale.y = f;
-      rec.o.position.y = rec.origY * f;
+      rec.o.position.y = (rec.baseY || 0) + (rec.origY - (rec.baseY || 0)) * f;
+    });
+    topWindowMeshes.forEach(function (rec) {
+      var f = rec.floor === openFloor ? 1 - b + b * Math.min(1, rec.low) : 1;
+      rec.o.scale.y = f;
+      rec.o.position.y = rec.baseY + (rec.origY - rec.baseY) * f;
+      rec.o.visible = !(rec.floor === openFloor && b >= 0.35 && rec.low <= 0.05);
     });
     topHideMeshes.forEach(function (rec) { rec.o.visible = b < 0.35 ? rec.vis : false; });
     topGrowMeshes.forEach(function (rec) {
@@ -3733,7 +4375,9 @@ export function startOffice(CFG) {
       rec.o.position.y = rec.origY * b;
     });
     topOnlySprites.forEach(function (sp) {
-      sp.visible = b > 0.04;
+      var eventOk = sp.userData.eventBubbleUntil == null ||
+        performance.now() / 1000 < sp.userData.eventBubbleUntil;
+      sp.visible = b > 0.04 && eventOk;
       sp.material.opacity = b;
     });
     animatedAgents.forEach(function (an) {
@@ -3743,8 +4387,14 @@ export function startOffice(CFG) {
       an.label.scale.set(1.85 + b * 3.9, 0.435 + b * 0.915, 1);
     });
     topScaleObjects.forEach(function (o) { o.scale.setScalar(1 + b * 0.45); });
-    animatedDoors.forEach(function (d) { d.pivot.scale.y = 1 - b + b * (TOP_DOOR_HEIGHT / DOOR_PANEL_HEIGHT); });
-    windowGroups.forEach(function (g) { g.scale.y = 1 - b + b * (TOP_WALL_HEIGHT / 2.88); });
+    animatedDoors.forEach(function (d) {
+      var dFloor = Math.round((d.y || 0) / SCALING_STD.floorHeightM) + 1;
+      d.pivot.scale.y = dFloor === openFloor
+        ? 1 - b + b * (TOP_DOOR_HEIGHT / DOOR_PANEL_HEIGHT) : 1;
+    });
+    windowGroups.forEach(function (g) {
+      g.scale.y = openFloor === 1 ? 1 - b + b * (TOP_WALL_HEIGHT / 2.88) : 1;
+    });
     if (permissionRing) permissionRing.material.opacity = 0.35 + b * 0.55;
     scene.background.copy(bgWalk).lerp(bgTop, b);
     if (b > 0) updateLabelScale();
@@ -3758,14 +4408,16 @@ export function startOffice(CFG) {
   }
   function agentWorldPos(an) {
     var a = an.agent;
-    if (a.fixedWorld) return { x: a.fixedWorld.x, z: a.fixedWorld.z };
+    var y = (an.baseY || 0) + an.group.position.y;
+    if (a.fixedWorld) return { x: a.fixedWorld.x, z: a.fixedWorld.z, y: y };
     var lx = an.group.position.x, lz = an.group.position.z;
-    return a.side < 0 ? { x: a.cx + lx, z: -7 + lz } : { x: a.cx - lx, z: 7 - lz };
+    return a.side < 0 ? { x: a.cx + lx, z: -7 + lz, y: y } : { x: a.cx - lx, z: 7 - lz, y: y };
   }
-  function setAgentWorld(an, wx, wz) {
+  function setAgentWorld(an, wx, wz, wy) {
     var a = an.agent;
     if (a.side < 0) { an.group.position.x = wx - a.cx; an.group.position.z = wz + 7; }
     else { an.group.position.x = a.cx - wx; an.group.position.z = 7 - wz; }
+    if (wy != null) an.group.position.y = wy - (an.baseY || 0);
   }
   function setAgentYawWorld(an, yaw) {
     an.yawWorld = yaw;
@@ -3781,19 +4433,34 @@ export function startOffice(CFG) {
   function homeWorld(a) {
     var an = agentAnimFor(a);
     var lx = an ? an.homeLocal.x : 0, lz = an ? an.homeLocal.z : -3.55;
-    return a.side < 0 ? { x: a.cx + lx, z: -7 + lz } : { x: a.cx - lx, z: 7 - lz };
+    var p = a.side < 0 ? { x: a.cx + lx, z: -7 + lz } : { x: a.cx - lx, z: 7 - lz };
+    p.y = a.y || 0;
+    return p;
   }
   function deskExitPath(a) {
-    var home = homeWorld(a);
+    var home = homeWorld(a), y = a.y || 0;
     var stepX = a.cx + (a.side < 0 ? 2.35 : -2.35);
-    return [home, { x: stepX, z: home.z }, { x: stepX, z: a.side * 4.7 },
-            { x: a.cx, z: a.side * 2.7 }, { x: a.cx, z: 0 }];
+    return [home, { x: stepX, z: home.z, y: y }, { x: stepX, z: a.side * 4.7, y: y },
+            { x: a.cx, z: a.side * 2.7, y: y }, { x: a.cx, z: 0, y: y }];
   }
+  /* Corridor -> main hallway (courtyard path / staircase), and back. */
+  function toMainHallPath(a) {
+    return routeToMainHall(SCALING, a.placement || SLOTS[a.roomSlot]).slice(1);
+  }
+  function fromMainHallPath(a) {
+    return routeFromMainHall(SCALING, a.placement || SLOTS[a.roomSlot]);
+  }
+  function deskEntryPath(a) { return deskExitPath(a).slice().reverse(); }
   var PERMISSION_SPOTS = [17.5, 15.9, 19.1, 14.6, 20.4];
   function permissionPath(a, spotX) {
-    return deskExitPath(a).concat([
-      { x: OWNER_OFFICE.cx, z: 0 }, { x: OWNER_OFFICE.cx, z: 2.7 },
-      { x: spotX, z: 8.0 }]);
+    return deskExitPath(a).concat(toMainHallPath(a), [
+      { x: OWNER_OFFICE.cx, z: 0, y: 0 }, { x: OWNER_OFFICE.cx, z: 2.7, y: 0 },
+      { x: spotX, z: 8.0, y: 0 }]);
+  }
+  function permissionReturnPath(a, spotX) {
+    return [{ x: spotX, z: 8.0, y: 0 }, { x: OWNER_OFFICE.cx, z: 2.7, y: 0 },
+      { x: OWNER_OFFICE.cx, z: 0, y: 0 }]
+      .concat(fromMainHallPath(a).slice(1), deskEntryPath(a).slice(1));
   }
   function syncPermissionWalk() {
     permissionWalk = permissionWalks.length ? permissionWalks[0] : null;
@@ -3813,15 +4480,19 @@ export function startOffice(CFG) {
     if (spotX == null) spotX = PERMISSION_SPOTS[permissionWalks.length % PERMISSION_SPOTS.length];
     an.mode = 'standing'; an.atHome = false;
     if (an.controller) an.controller.visible = false;
-    an.permBubble.visible = true;
-    an.permBubble.material.opacity = 1;
+    an.permBubble.visible = false; /* shown only at the desk, gated below */
+    an.permBubble.material.opacity = 0;
+    an.permBubbleUntil = 0; an.permBubbleCooldownUntil = 0;
     var path = permissionPath(a, spotX);
     /* If the agent is not at its desk, walk from where it actually is. */
     var pos = agentWorldPos(an), home = homeWorld(a);
-    if (Math.hypot(pos.x - home.x, pos.z - home.z) > 0.4)
-      path = exitRoute(a).concat(path.slice(5));
+    if (Math.hypot(pos.x - home.x, pos.z - home.z) > 0.4 ||
+        Math.abs((pos.y || 0) - (home.y || 0)) > 0.4)
+      path = exitRoute(a).concat([
+        { x: OWNER_OFFICE.cx, z: 0, y: 0 }, { x: OWNER_OFFICE.cx, z: 2.7, y: 0 },
+        { x: spotX, z: 8.0, y: 0 }]);
     permissionWalks.push({ agent: a, an: an, demo: demo, phase: 'standing',
-      path: path, returnPath: permissionPath(a, spotX).slice().reverse(),
+      path: path, returnPath: permissionReturnPath(a, spotX),
       idx: 1, wait: 0, spotX: spotX });
     syncPermissionWalk();
     refreshActivityUI();
@@ -3855,11 +4526,13 @@ export function startOffice(CFG) {
     var target = pw.path[pw.idx];
     if (!target) return true;
     var dx = target.x - pos.x, dz = target.z - pos.z;
+    var dy = (target.y != null ? target.y : (pos.y || 0)) - (pos.y || 0);
     var dist = Math.hypot(dx, dz);
-    if (dist < 0.05) { pw.idx++; return pw.idx >= pw.path.length; }
-    turnAgentToward(an, Math.atan2(dx, dz), dt);
+    if (dist < 0.05 && Math.abs(dy) < 0.05) { pw.idx++; return pw.idx >= pw.path.length; }
+    if (dist > 0.01) turnAgentToward(an, Math.atan2(dx, dz), dt);
     var step = Math.min(dist, 3.8 * dt);
-    setAgentWorld(an, pos.x + dx / dist * step, pos.z + dz / dist * step);
+    var frac = dist > 0.001 ? step / dist : 1;
+    setAgentWorld(an, pos.x + dx * frac, pos.z + dz * frac, (pos.y || 0) + dy * frac);
     an.walkPhase += step * 2.55;
     if (step >= dist - 0.001) { pw.idx++; return pw.idx >= pw.path.length; }
     return false;
@@ -3868,11 +4541,13 @@ export function startOffice(CFG) {
   function moveAnToward(an, target, dt, speed) {
     var pos = agentWorldPos(an);
     var dx = target.x - pos.x, dz = target.z - pos.z;
+    var dy = (target.y != null ? target.y : (pos.y || 0)) - (pos.y || 0);
     var dist = Math.hypot(dx, dz);
-    if (dist < 0.06) return true;
-    turnAgentToward(an, Math.atan2(dx, dz), dt);
+    if (dist < 0.06 && Math.abs(dy) < 0.06) return true;
+    if (dist > 0.01) turnAgentToward(an, Math.atan2(dx, dz), dt);
     var step = Math.min(dist, speed * dt);
-    setAgentWorld(an, pos.x + dx / dist * step, pos.z + dz / dist * step);
+    var frac = dist > 0.001 ? step / dist : 1;
+    setAgentWorld(an, pos.x + dx * frac, pos.z + dz * frac, (pos.y || 0) + dy * frac);
     an.walkPhase += step * 2.55;
     return step >= dist - 0.001;
   }
@@ -3916,7 +4591,18 @@ export function startOffice(CFG) {
       var ix = topOnlySprites.indexOf(an.activitySprite);
       if (ix >= 0) topOnlySprites.splice(ix, 1);
     }
+    /* Activity label is a message bubble: default hidden, shown only
+       for this activity-change event with the walk player nearby,
+       expiring after 6s with the shared gate cooldown. Scheduler /
+       config / load-time activity changes in top view show nothing. */
+    an.activitySprite = null;
+    var now = performance.now() / 1000;
+    if (!bubbleGate.trigger(an.agent.id, 'activity-change', now, {
+      audience: audienceFor(an), duration: 6,
+      cooldown: BUBBLE_RULES.cooldownSec })) return;
     var sp = topSprite(text, null, an.agent.accent, 4.6, 0.86, false);
+    sp.userData.signage = false; sp.userData.messageBubble = true;
+    sp.userData.eventBubbleUntil = now + 6;
     sp.position.set(0, 3.05, 0);
     sp.userData.agentId = an.agent.id;
     an.group.add(sp);
@@ -3998,7 +4684,14 @@ export function startOffice(CFG) {
     var an = agentAnimFor(a);
     if (!an) return [{ x: a.cx, z: 0 }];
     var pos = agentWorldPos(an), home = homeWorld(a);
-    if (Math.hypot(pos.x - home.x, pos.z - home.z) < 0.4) return deskExitPath(a).slice(1);
+    if (Math.hypot(pos.x - home.x, pos.z - home.z) < 0.4 &&
+        Math.abs((pos.y || 0) - (home.y || 0)) < 0.4)
+      return deskExitPath(a).slice(1).concat(toMainHallPath(a));
+    /* annex / upper-floor room or corridor: out the door, then the
+       courtyard path or staircase down to the main hallway */
+    if ((pos.y || 0) > 0.4 || pos.x > 27.4)
+      return [{ x: a.cx, z: a.side * 2.7, y: a.y || 0 }, { x: a.cx, z: 0, y: a.y || 0 }]
+        .concat(toMainHallPath(a));
     if (an.activity === 'canteen') {
       var lane = pos.z < -8.5 ? (pos.x < -19.6 ? [{ x: -21.55, z: -9.7 }, { x: -21.55, z: -5.6 }]
         : [{ x: -18.9, z: -9.7 }, { x: -18.9, z: -5.6 }]) : [{ x: pos.x, z: -5.6 }];
@@ -4237,16 +4930,17 @@ export function startOffice(CFG) {
     releaseSeat(a);
     if (!an) return null;
     var pos = agentWorldPos(an), home = homeWorld(a);
-    if (an.atHome && Math.hypot(pos.x - home.x, pos.z - home.z) < 0.4 && !an.activityWalk) {
+    if (an.atHome && Math.hypot(pos.x - home.x, pos.z - home.z) < 0.4 &&
+        Math.abs((pos.y || 0) - (home.y || 0)) < 0.4 && !an.activityWalk) {
       setActivityLabel(an, label || a.project);
       an.activity = 'desk';
       if (onArrive) onArrive();
       return null;
     }
-    var back = deskExitPath(a).slice().reverse();
     return startActivity(a, { activity: 'desk', label: label || a.project,
       seatYaw: a.side < 0 ? 0 : Math.PI,
-      path: exitRoute(a).concat(back.slice(1)), onArrive: onArrive });
+      path: exitRoute(a).concat(fromMainHallPath(a).slice(1), deskEntryPath(a).slice(1)),
+      onArrive: onArrive });
   }
 
   /* ===== Balanced office life: breaks, reviews, idle distribution =====
@@ -4260,8 +4954,8 @@ export function startOffice(CFG) {
     seatAlloc.occupancy().forEach(function (o) { occ[o.zone] = (occ[o.zone] || 0) + 1; });
     return occ;
   }
-  function lifeBubble(an, text, seconds) {
-    if (an) an.lifeBubble = { text: text, until: performance.now() / 1000 + (seconds || 6) };
+  function lifeBubble(an, text, seconds, event) {
+    return eventBubble(an, text, 'speech', event || 'activity-change', seconds || 6);
   }
   function goIdleDistributed(a, label) {
     var dest = lifeScheduler.pickIdle(a, zoneOccupancy()) || 'canteen';
@@ -4283,10 +4977,10 @@ export function startOffice(CFG) {
         path: exitRoute(a).concat([{ x: OWNER_OFFICE.cx, z: 0 },
           { x: OWNER_OFFICE.cx, z: 2.7 }, { x: 16.4, z: 8.0 }]),
         onArrive: function () {
-          lifeBubble(an, lines.ask, 7);
+          lifeBubble(an, lines.ask, 7, 'review');
           var ownerAn = null;
           animatedAgents.forEach(function (x) { if (x.agent.id === 'owner') ownerAn = x; });
-          setTimeout(function () { lifeBubble(ownerAn, lines.reply, 6); }, 3200);
+          setTimeout(function () { lifeBubble(ownerAn, lines.reply, 6, 'review'); }, 3200);
           scheduleReturn(a, 8);
         } });
       return walk;
@@ -4297,9 +4991,9 @@ export function startOffice(CFG) {
       return x.id !== a.id && x.state === 'working' && pan && !pan.activityWalk && !permWalkFor(x);
     })[0];
     var walk2 = goActivity(a, 'meeting', 'Peer review \u2014 ' + a.project, function () {
-      lifeBubble(an, lines.peerAsk, 7);
+      lifeBubble(an, lines.peerAsk, 7, 'review');
       if (peer) setTimeout(function () {
-        lifeBubble(agentAnimFor(peer), lines.peerReply, 6);
+        lifeBubble(agentAnimFor(peer), lines.peerReply, 6, 'review');
       }, 3200);
     });
     if (peer) {
@@ -4424,6 +5118,19 @@ export function startOffice(CFG) {
       } else if (pw.phase === 'waiting') {
         turnAgentToward(an, 0, dt); /* face the owner desk */
         pw.wait += dt;
+        /* Permission bubble: event at the owner desk, 6s expiry,
+           25s cooldown, only with owner/player nearby. */
+        var nowS = performance.now() / 1000;
+        if (nowS < (an.permBubbleUntil || 0)) {
+          an.permBubble.visible = true; an.permBubble.material.opacity = 1;
+        } else {
+          an.permBubble.visible = false; an.permBubble.material.opacity = 0;
+          if (nowS >= (an.permBubbleCooldownUntil || 0) &&
+              (audienceFor(an) || audienceFor(an, true))) {
+            an.permBubbleUntil = nowS + 6;
+            an.permBubbleCooldownUntil = nowS + 6 + BUBBLE_RULES.cooldownSec;
+          }
+        }
         if (pw.demo && pw.wait > 8) approvePermission(pw.agent.id);
       } else if (pw.phase === 'returning') {
         if (moveAlongPath(pw, dt)) { pw.phase = 'sitting'; an.mode = 'sitting'; refreshActivityUI(); }
@@ -4468,9 +5175,9 @@ export function startOffice(CFG) {
       an.body.rotation.x = (an.activity === 'gaming' && an.mode === 'seated')
         ? 0.055 + Math.sin(t * 1.7 + an.seed) * 0.028 : 0;
       var greeting = t < an.greetUntil;
-      if (an.greetBubble) {
-        an.greetBubble.visible = greeting;
-        an.greetBubble.material.opacity = greeting ? 1 : 0;
+      if (an.greetBubble) { /* speech bubble is the one message bubble */
+        an.greetBubble.visible = false;
+        an.greetBubble.material.opacity = 0;
       }
       /* natural work cycle, varied per agent so nobody moves in sync */
       var behavior = 'typing';
@@ -4666,9 +5373,9 @@ export function startOffice(CFG) {
     var pose = followCamPose(wp, owner.yawWorld || 0, {
       phase: directorTour.phase, agent: agentPos,
       yawOffset: followCam.yawOffset, pitchOffset: followCam.pitchOffset });
-    var want = clampFollowPos(wp, pose.pos, collides);
-    want.x = Math.max(-21.55, Math.min(21.55, want.x));
-    want.z = Math.max(-11.55, Math.min(11.55, want.z));
+    var want = clampFollowPos(wp, pose.pos, function (x, z) { return collides(x, z, wp.y); });
+    want.x = Math.max(-26.5, Math.min(SCALING.campus ? SCALING.campus.bounds.maxX - 0.4 : 21.55, want.x));
+    want.z = Math.max(-11.55, Math.min(SCALING.campus ? 15.4 : 11.55, want.z));
     var k = 1 - Math.exp(-4.2 * dt); /* smooth damping, frame-rate independent */
     followCam.pos.x += (want.x - followCam.pos.x) * k;
     followCam.pos.y += (want.y - followCam.pos.y) * k;
@@ -4677,11 +5384,11 @@ export function startOffice(CFG) {
        damped spot is inside a collider, pull it back toward the
        director until it is clear (guaranteed non-colliding after
        every update, so no wall-clipping black frames). */
-    if (collides(followCam.pos.x, followCam.pos.z)) {
-      var pulled = clampFollowPos(wp, followCam.pos, collides);
+    if (collides(followCam.pos.x, followCam.pos.z, wp.y)) {
+      var pulled = clampFollowPos(wp, followCam.pos, function (x, z) { return collides(x, z, wp.y); });
       followCam.pos.x = pulled.x; followCam.pos.y = pulled.y;
       followCam.pos.z = pulled.z;
-      if (collides(followCam.pos.x, followCam.pos.z)) {
+      if (collides(followCam.pos.x, followCam.pos.z, wp.y)) {
         followCam.pos.x = want.x; followCam.pos.y = want.y;
         followCam.pos.z = want.z;
       }
@@ -4703,15 +5410,20 @@ export function startOffice(CFG) {
     var stops = tourStops(AGENTS, SLOTS);
     if (!stops.length) { showToast('No project rooms to tour yet'); return; }
     var legs = [];
-    legs.push({ path: [{ x: 17.5, z: 8.2 }, { x: 17.5, z: 2.7 }, { x: 17.5, z: 0 }] });
+    legs.push({ path: [{ x: 17.5, z: 8.2, y: 0 }, { x: 17.5, z: 2.7, y: 0 }, { x: 17.5, z: 0, y: 0 }] });
+    var curPlace = { buildingId: 'main', floor: 1, cx: 17.5, side: 1, y: 0,
+      corridor: { x: 17.5, z: 0, y: 0 } };
     stops.forEach(function (stop) {
-      legs.push({ stop: stop, path: [{ x: stop.cx, z: 0 }, stop.door, stop.inside] });
-      legs.push({ path: [stop.door, { x: stop.cx, z: 0 }] });
+      legs.push({ stop: stop, path: routeBetweenRooms(SCALING, curPlace, stop.placement)
+        .concat([stop.door, stop.inside]) });
+      legs.push({ path: [stop.door, stop.placement.corridor] });
+      curPlace = stop.placement;
     });
-    legs.push({ path: [{ x: 17.5, z: 0 }, { x: 17.5, z: 2.7 }, { x: 17.5, z: 8.2 },
-      { x: 17.5, z: 10.95 }], final: true });
+    legs.push({ path: routeToMainHall(SCALING, curPlace).concat([
+      { x: 17.5, z: 0, y: 0 }, { x: 17.5, z: 2.7, y: 0 }, { x: 17.5, z: 8.2, y: 0 },
+      { x: 17.5, z: 10.95, y: 0 }]), final: true });
     owner.mode = 'standing'; owner.atHome = false;
-    greetReceptionist(null, true); /* tour opens with her greeting */
+    /* No welcome bubble at tour start: welcome is reception-entry only. */
     directorTour = { owner: owner, legs: legs, legIdx: 0, phase: 'standing',
       path: null, idx: 0, timer: 0, stop: null, demo: !!demo, paused: false };
     var btn = document.getElementById('tourBtn');
@@ -4834,8 +5546,32 @@ export function startOffice(CFG) {
   var CAMERAS = [];
   AGENTS.filter(function (a) { return !a.deskIndex; }).forEach(function (a) {
     CAMERAS.push(Object.assign({ name: a.project, agentId: a.id },
-      cctvFrame('project', { cx: a.cx, side: a.side })));
+      cctvFrame('project', { cx: a.cx, side: a.side, y: a.y })));
   });
+  SLOTS.forEach(function (pl, slot) {
+    if (!emptyRoomSlots[slot]) return;
+    CAMERAS.push(Object.assign({
+      name: (pl.buildingId === 'main' ? 'Floor ' + pl.floor : 'Annex') + ' Room ' + (slot - 5),
+      desc: 'Empty agent room, ready.' },
+      cctvFrame('project', { cx: pl.cx, side: pl.side, y: pl.y })));
+  });
+  SCALING.buildings.slice(1).forEach(function (bld, bi) {
+    CAMERAS.push({ name: 'Annex ' + (bi + 1) + ' Lobby',
+      desc: 'Annex entrance and lobby.',
+      pos: { x: bld.rect.minX + 0.7, y: 2.85, z: 3.5 },
+      look: { x: bld.rect.minX + 4.4, y: 0.85, z: 0 }, fov: 52, near: 0.1, far: 14,
+      bounds: { minX: bld.rect.minX, maxX: bld.rect.minX + 4.8, minZ: -4, maxZ: 4 } });
+  });
+  for (var cf = 2; cf <= SCALING.floors; cf++) {
+    CAMERAS.push({ name: 'Floor ' + cf + ' Corridor',
+      desc: 'Upper-floor corridor and staircase landing.',
+      pos: { x: -20.5, y: (cf - 1) * 3.6 + 2.85, z: 1.4 },
+      look: { x: 4, y: (cf - 1) * 3.6 + 1.0, z: 0 }, fov: 48, near: 0.1, far: 30,
+      bounds: { minX: -22, maxX: 22, minZ: -2, maxZ: 2 } });
+    CAMERAS.push(Object.assign({ name: 'Staircase \u00b7 Floor ' + cf,
+      desc: 'Staircase flight and landing to Floor ' + cf + '.' },
+      staircaseCctvFrame(cf)));
+  }
   CAMERAS.push(Object.assign({ name: OWNER_OFFICE_LABEL, special: 'owner' },
     cctvFrame('owner', { cx: OWNER_OFFICE.cx, side: 1 })));
   CAMERAS.push(Object.assign({ name: 'Rest Room', desc: 'Done and idle agents rest and game here.' },
@@ -4850,11 +5586,12 @@ export function startOffice(CFG) {
     cctvFrame('lobby')));
   CAMERAS.push(Object.assign({ name: 'Hallway', desc: 'Hallway to every project room and the owner cabin.' },
     cctvFrame('hallway')));
-  var camRT = new THREE.WebGLRenderTarget(320, 200);
-  var camView = new THREE.PerspectiveCamera(50, 320 / 200, 0.1, 16);
+  var camRT = new THREE.WebGLRenderTarget(RENDER_STABILITY.cctvTargetW, RENDER_STABILITY.cctvTargetH);
+  var camView = new THREE.PerspectiveCamera(50, RENDER_STABILITY.cctvTargetW / RENDER_STABILITY.cctvTargetH, 0.1, 16);
   var camTileCanvas = document.createElement('canvas');
-  camTileCanvas.width = 320; camTileCanvas.height = 200;
-  var camPixels = new Uint8Array(320 * 200 * 4);
+  camTileCanvas.width = RENDER_STABILITY.cctvTargetW; camTileCanvas.height = RENDER_STABILITY.cctvTargetH;
+  var camPixels = new Uint8Array(RENDER_STABILITY.cctvTargetW * RENDER_STABILITY.cctvTargetH * 4);
+  var camImageData = null; /* reused: no per-tile allocation */
   function renderCameraView(cam, targetCanvas) {
     var hidden = [];
     topOnlySprites.forEach(function (sp) { if (sp.visible) { sp.visible = false; hidden.push(sp); } });
@@ -4866,6 +5603,15 @@ export function startOffice(CFG) {
     /* packed room: full opaque walls/ceiling for the feed, exterior hidden */
     var savedBlend = topBlend;
     if (savedBlend !== 0) applyTopBlend(0);
+    var savedFloorVis = [];
+    Object.keys(floorGroups).forEach(function (f) {
+      savedFloorVis.push([floorGroups[f], floorGroups[f].visible]);
+      floorGroups[f].visible = true;
+    });
+    Object.keys(roomGroups).forEach(function (slot) {
+      savedFloorVis.push([roomGroups[slot], roomGroups[slot].visible]);
+      roomGroups[slot].visible = true;
+    });
     if (skyDome.visible) { skyDome.visible = false; hidden.push(skyDome); }
     movingCars.forEach(function (car) {
       if (car.g.visible) { car.g.visible = false; hidden.push(car.g); }
@@ -4884,15 +5630,17 @@ export function startOffice(CFG) {
     withCctvUnitsHidden(cctvUnits, function () {
       renderer.render(scene, camView);
     });
-    renderer.readRenderTargetPixels(camRT, 0, 0, 320, 200, camPixels);
+    renderer.readRenderTargetPixels(camRT, 0, 0, RENDER_STABILITY.cctvTargetW, RENDER_STABILITY.cctvTargetH, camPixels);
     renderer.setRenderTarget(prevTarget);
     hidden.forEach(function (sp) { sp.visible = true; });
+    savedFloorVis.forEach(function (pair) { pair[0].visible = pair[1]; });
     if (savedBlend !== 0) applyTopBlend(savedBlend);
     var ctx = camTileCanvas.getContext('2d');
-    var img = ctx.createImageData(320, 200);
-    var rowBytes = 320 * 4;
-    for (var y = 0; y < 200; y++) {
-      img.data.set(camPixels.subarray((199 - y) * rowBytes, (200 - y) * rowBytes), y * rowBytes);
+    if (!camImageData) camImageData = ctx.createImageData(RENDER_STABILITY.cctvTargetW, RENDER_STABILITY.cctvTargetH);
+    var img = camImageData;
+    var rowBytes = RENDER_STABILITY.cctvTargetW * 4;
+    for (var y = 0; y < RENDER_STABILITY.cctvTargetH; y++) {
+      img.data.set(camPixels.subarray((RENDER_STABILITY.cctvTargetH - 1 - y) * rowBytes, (RENDER_STABILITY.cctvTargetH - y) * rowBytes), y * rowBytes);
     }
     ctx.putImageData(img, 0, 0);
     if (targetCanvas) {
@@ -4910,9 +5658,9 @@ export function startOffice(CFG) {
     if (cam.special === 'owner') return OWNER.name + ' \u2014 ' + OWNER.title + ' at the desk \u00b7 ' + ASSISTANT.name + ', the assistant, at the cabin entrance \u00b7 ' + (counts().permission ? counts().permission + ' permission request(s) waiting' : 'No permission requests waiting');
     return cam.desc || '';
   }
-  var camTileIdx = 0, camTileTimer = 0;
+  var camTileIdx = 0, camTileTimer = -6; /* first tile ~9s in: no startup readback spike */
   function updateBigScreenTile() {
-    var i = camTileIdx % CAMERAS.length;
+    var i = camTileIdx % Math.min(12, CAMERAS.length);
     camTileIdx++;
     var tile = renderCameraView(CAMERAS[i], null);
     var tx = (i % 3) * 296, ty = Math.floor(i / 3) * 164;
@@ -4973,49 +5721,115 @@ export function startOffice(CFG) {
     openCamera(row * 3 + col);
   });
 
-  /* Merge all static geometry by material: ~1,200 meshes become ~120 draw
-     calls, which keeps walking smooth on phones. Agents and clickable
-     boards stay separate. */
+  /* Merge static geometry by material + 16m spatial cell +
+     visibility root (room/floor group), so merged buckets keep
+     floor-view hiding and frustum-cull properly. CRASH ROOT
+     CAUSE: the old eligibility test rejected every plain
+     material — MeshLambertMaterial defaults emissiveIntensity=1
+     with BLACK emissive, so !(intensity > 0.05) was false for
+     nearly every mesh and the merge silently never ran:
+     thousands of meshes/draw calls on iPhone. Emissive-black
+     is not emissive. */
+  var mergeStats = { before: 0, mergedMeshes: 0, buckets: 0 };
   (function mergeStatic() {
     if (!THREE.BufferGeometryUtils || !THREE.BufferGeometryUtils.mergeGeometries) return;
     scene.updateMatrixWorld(true);
     var clickSet = {};
     clickTargets.forEach(function (o) { clickSet[o.uuid] = true; });
+    var visRoots = {};
+    Object.keys(roomGroups).forEach(function (k) { visRoots[roomGroups[k].uuid] = roomGroups[k]; });
+    Object.keys(floorGroups).forEach(function (k) { visRoots[floorGroups[k].uuid] = floorGroups[k]; });
     var buckets = {}, order = [];
-    function walk(o, inDynamic) {
+    var wp = new THREE.Vector3();
+    function walk(o, inDynamic, root) {
       var dyn = inDynamic || o.userData.dynamic || o.userData.cctvUnit;
-      var wp = new THREE.Vector3(); o.getWorldPosition(wp);
+      var myRoot = visRoots[o.uuid] || root;
+      if (o.isMesh) mergeStats.before++;
       var tall = o.geometry && o.geometry.parameters && (o.geometry.parameters.height || 0) > 2.2;
       var bigRound = o.geometry && o.geometry.parameters &&
         Math.max(o.geometry.parameters.radius || 0, o.geometry.parameters.radiusTop || 0) > 0.6;
-      if (!dyn && o.isMesh && !clickSet[o.uuid] && !o.userData.topHide && !o.userData.topKeep && !o.userData.topGrow && !tall && !bigRound && wp.y <= 1.55 &&
-          o.geometry && o.material && !Array.isArray(o.material) && !o.material.transparent &&
-          !(o.material.emissiveIntensity > 0.05) &&
-          ['BoxGeometry', 'PlaneGeometry', 'CylinderGeometry', 'SphereGeometry', 'CapsuleGeometry', 'TorusGeometry', 'RoundedBoxGeometry'].indexOf(o.geometry.type) >= 0) {
-        var key = o.material.uuid + (o.geometry.index ? '|i' : '|n');
-        if (!buckets[key]) { buckets[key] = { material: o.material, meshes: [] }; order.push(key); }
+      var emissiveLit = o.material && o.material.emissive &&
+        o.material.emissive.getHex() !== 0 && o.material.emissiveIntensity > 0.05;
+      if (!dyn && o.isMesh && !clickSet[o.uuid] && !o.userData.topHide &&
+          !o.userData.topKeep && !o.userData.topGrow && !o.userData.topWindow &&
+          !o.userData.wallKind && !tall && !bigRound &&
+          o.geometry && o.material && !Array.isArray(o.material) &&
+          !o.material.transparent && !emissiveLit &&
+          ['BoxGeometry', 'PlaneGeometry', 'CylinderGeometry', 'SphereGeometry',
+           'CapsuleGeometry', 'TorusGeometry', 'RoundedBoxGeometry']
+            .indexOf(o.geometry.type) >= 0) {
+        o.getWorldPosition(wp);
+        var cell = Math.floor(wp.x / MEMORY_BUDGET.mergeCellM) + ',' +
+          Math.floor(wp.z / MEMORY_BUDGET.mergeCellM) + ',' +
+          Math.floor(wp.y / 3.6);
+        var key = myRoot.uuid + '|' + o.material.uuid + '|' +
+          (o.geometry.index ? 'i' : 'n') + '|' + cell;
+        if (!buckets[key]) {
+          buckets[key] = { material: o.material, meshes: [], root: myRoot };
+          order.push(key);
+        }
         buckets[key].meshes.push(o);
       }
-      o.children.slice().forEach(function (c) { walk(c, dyn); });
+      o.children.slice().forEach(function (c) { walk(c, dyn, myRoot); });
     }
-    walk(scene, false);
+    walk(scene, false, scene);
+    var rootInv = new THREE.Matrix4(), tmp = new THREE.Matrix4();
     order.forEach(function (key) {
       var bucket = buckets[key];
-      if (bucket.meshes.length < 4) return; /* small buckets stay as-is */
+      if (bucket.meshes.length < MEMORY_BUDGET.mergeMinBucket) return;
+      rootInv.copy(bucket.root.matrixWorld).invert();
       var geos = bucket.meshes.map(function (o) {
         var geo = o.geometry.clone();
-        geo.applyMatrix4(o.matrixWorld);
+        geo.applyMatrix4(tmp.multiplyMatrices(rootInv, o.matrixWorld));
         return geo;
       });
       var merged = THREE.BufferGeometryUtils.mergeGeometries(geos, false);
+      geos.forEach(function (g) { g.dispose(); });
       if (!merged) return;
       bucket.meshes.forEach(function (o) { if (o.parent) o.parent.remove(o); });
       var mesh = new THREE.Mesh(merged, bucket.material);
-      mesh.frustumCulled = false;
-      mesh.castShadow = true; mesh.receiveShadow = true;
-      scene.add(mesh);
+      mesh.castShadow = false; mesh.receiveShadow = true;
+      mesh.userData.mergedBucket = true;
+      bucket.root.add(mesh);
+      mergeStats.mergedMeshes += bucket.meshes.length;
+      mergeStats.buckets++;
     });
   })();
+
+  /* Staged opening (crash-on-open fix): first frames render the
+     office only. Neighbour towers / far city / moving cars reveal
+     over the next ~45 frames, first shadow pass at frame 24,
+     first CCTV tile ~9s in — no single frame uploads/compiles/
+     shadow-renders the whole campus at once. */
+  var startupReveal = [];
+  (function stageStartup() {
+    var wp = new THREE.Vector3();
+    var roomRootSet = {};
+    Object.keys(roomGroups).forEach(function (k) { roomRootSet[roomGroups[k].uuid] = true; });
+    scene.traverse(function (o) {
+      if (!o.isMesh || o.userData.mergedBucket) return;
+      var n = o, inRoom = false;
+      while (n) { if (roomRootSet[n.uuid]) { inRoom = true; break; } n = n.parent; }
+      o.getWorldPosition(wp);
+      var far = Math.abs(wp.x) > 34 || Math.abs(wp.z) > 20;
+      if (!inRoom && (o.userData.neighbour || far) && o.visible) {
+        o.visible = false;
+        startupReveal.push(o);
+      }
+    });
+    movingCars.forEach(function (car) {
+      if (car.g.visible) { car.g.visible = false; startupReveal.push(car.g); }
+    });
+  })();
+  function updateStartupReveal(frame) {
+    if (!startupReveal.length) return;
+    var revealUntil = frame < 15 ? 0
+      : Math.min(startupReveal.length,
+          Math.ceil(startupReveal.length * Math.min(1, (frame - 15) / 30)));
+    for (var i = 0; i < revealUntil; i++)
+      if (startupReveal[i]) { startupReveal[i].visible = true; startupReveal[i] = null; }
+    if (frame >= 45) startupReveal.length = 0;
+  }
 
   /* Software GL (no GPU): cheaper shading, fewer lights, tiny props hidden,
      so the page stays responsive. Real devices render the full scene. */
@@ -5044,6 +5858,20 @@ export function startOffice(CFG) {
     });
   }
 
+  /* Transparent sorting: every transparent mesh gets an explicit
+     renderOrder (glass 4, streaks 5, other panes/rings 6, sprites
+     20+) and depthWrite:false, so overlapping panes cannot flip
+     draw order as the camera moves. */
+  function applyTransparentOrder() {
+    scene.traverse(function (o) {
+      if (!o.isMesh || !o.material || Array.isArray(o.material)) return;
+      if (!o.material.transparent) return;
+      o.material.depthWrite = false;
+      if (!o.renderOrder) o.renderOrder = 6;
+    });
+  }
+  applyTransparentOrder();
+
   /* Opening view: Top View of the whole office */
   collectTopMeshes();
   resetTopView(false);
@@ -5060,8 +5888,13 @@ export function startOffice(CFG) {
   })();
 
   /* ================= Resize + main loop ================= */
+  var lastResizeW = 0, lastResizeH = 0, resizeTimer = null;
   function resize() {
     var w = window.innerWidth, h = window.innerHeight;
+    /* iOS toolbar show/hide fires resize bursts; reallocating the
+       canvas for a <2px change flashed the whole scene. */
+    if (Math.abs(w - lastResizeW) < 2 && Math.abs(h - lastResizeH) < 2 && lastResizeW) return;
+    lastResizeW = w; lastResizeH = h;
     renderer.setSize(w, h, false);
     canvas.style.width = w + 'px'; canvas.style.height = h + 'px';
     camera.aspect = w / h;
@@ -5069,11 +5902,15 @@ export function startOffice(CFG) {
     camera.updateProjectionMatrix();
     if (viewMode === 'top' && topFitted && !camAnim) resetTopView(false);
   }
-  window.addEventListener('resize', resize);
+  window.addEventListener('resize', function () {
+    if (resizeTimer) clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(resize, 120);
+  });
   resize();
 
-  var clock = new THREE.Clock(); var slowWindows = 0; var gameTimer = 0;
-  var bobPhase = 0, lastRender = 0, frameAccum = 0, frameCount = 0, screenTimer = 0, screenIdx = 0;
+  var clock = new THREE.Clock(); var gameTimer = -0.5;
+  var frameCount = 0, renderErrors = 0, degraded = false;
+  var bobPhase = 0, lastRender = 0, screenTimer = -1, screenIdx = 0;
   function animate() {
     requestAnimationFrame(animate);
     if (isSoftwareGL && performance.now() - lastRender < 1200) return;
@@ -5112,12 +5949,12 @@ export function startOffice(CFG) {
           topVel.az *= decay; topVel.el *= decay;
         }
         if (pointerCount() === 0 && Math.abs(topZoomVel) > 0.01) {
-          topCam.dist = Math.max(3.2, Math.min(175, topCam.dist * Math.exp(topZoomVel * animDt)));
+          topCam.dist = Math.max(3.2, Math.min(340, topCam.dist * Math.exp(topZoomVel * animDt)));
           topZoomVel *= Math.exp(-3.2 * animDt);
         }
         if (topFitted && (Math.abs(topCam.azimuth - lastFitAz) > 0.002 || Math.abs(topCam.elevation - lastFitEl) > 0.002)) {
           lastFitAz = topCam.azimuth; lastFitEl = topCam.elevation;
-          topCam.target.set(2.4, 0, 0);
+          topCam.target.set(SCALING.campus ? (SCALING.campus.bounds.maxX - 22) / 2 : 2.4, 0, 0);
           applyCenterShift(topCam.dist);
           topCam.dist = fitTopDist();
           lastFitDist = topCam.dist;
@@ -5125,10 +5962,11 @@ export function startOffice(CFG) {
         var pose = topCameraPose();
         camera.position.copy(pose.pos);
         camera.quaternion.copy(pose.quat);
-        var wantNear = Math.max(0.03, Math.min(2, topCam.dist * 0.02));
-        var wantFar = topCam.dist * 3 + 90;
-        if (camera.fov !== 46 || Math.abs(camera.near - wantNear) > wantNear * 0.25 || camera.far !== wantFar) {
-          camera.fov = 46; camera.near = wantNear; camera.far = wantFar;
+        /* FIXED near/far: mutating them with zoom changed depth
+           precision continuously and flipped near-coplanar winners
+           mid-zoom. Set once per mode, never per frame. */
+        if (camera.fov !== 46 || camera.near !== RENDER_STABILITY.topNearM || camera.far !== RENDER_STABILITY.topFarM) {
+          camera.fov = 46; camera.near = RENDER_STABILITY.topNearM; camera.far = RENDER_STABILITY.topFarM;
           camera.updateProjectionMatrix();
         }
         updateLabelScale();
@@ -5154,24 +5992,33 @@ export function startOffice(CFG) {
         var moving = mag > 0.05;
         if (moving) {
           if (mag > 1) { fwd /= mag; strafe /= mag; }
-          var speed = (keys['shift'] ? 5.2 : 3.1) * dt;
+          var sprinting = sprintTouch.active() || !!keys['shift'];
+          var speed = walkSpeedMps(sprinting) * dt;
           var sin = Math.sin(player.yaw), cos = Math.cos(player.yaw);
           var dx = (-sin * fwd + cos * strafe) * speed;
           var dz = (-cos * fwd - sin * strafe) * speed;
           movePlayer(dx, dz);
-          bobPhase += dt * 9;
+          bobPhase += dt * (sprinting ? 13 : 9);
         }
-        if (camera.near !== 0.08 || camera.far !== 420) {
-          camera.near = 0.08; camera.far = 420; camera.updateProjectionMatrix();
+        if (camera.near !== RENDER_STABILITY.walkNearM || camera.far !== RENDER_STABILITY.walkFarM) {
+          camera.near = RENDER_STABILITY.walkNearM;
+          camera.far = RENDER_STABILITY.walkFarM;
+          camera.updateProjectionMatrix();
         }
         var bob = (!reducedMotion && moving) ? Math.sin(bobPhase) * 0.028 : 0;
+        /* eye height from the actual height under the player,
+           recomputed every frame (flight/landing/floor), so the
+           camera rises and falls with the steps and never sits at
+           a fixed middle height on the staircase */
+        player.y = playerGroundY(player.x, player.z);
+        var eyeY = stairEyeY(player.x, player.z, player.y, SCALING.floors) + bob;
         if (followCam.active && followCam.pos) {
           /* Director follow cam: behind/above, damped, collision-
              aware (see updateFollowCam). Movement input hands
              control back to the player. */
           if (moving) {
             stopFollowCam(false);
-            camera.position.set(player.x, 1.62 + bob, player.z);
+            camera.position.set(player.x, eyeY, player.z);
             camera.rotation.order = 'YXZ';
             camera.rotation.y = player.yaw;
             camera.rotation.x = player.pitch;
@@ -5181,7 +6028,7 @@ export function startOffice(CFG) {
             camera.lookAt(followCam.look.x, followCam.look.y, followCam.look.z);
           }
         } else {
-          camera.position.set(player.x, 1.62 + bob, player.z);
+          camera.position.set(player.x, eyeY, player.z);
           camera.rotation.order = 'YXZ';
           camera.rotation.y = player.yaw;
           camera.rotation.x = player.pitch;
@@ -5241,24 +6088,33 @@ export function startOffice(CFG) {
         });
       }
       camTileTimer += animDt;
-      if (!isSoftwareGL && camTileTimer > (viewMode === 'walk' ? 1.8 : 0.45) && !document.hidden &&
+      /* Walk: only refresh tiles when the cabin big screen can
+         actually be seen (near cabin) or the grid overlay is open;
+         elsewhere the readback hitch bought nothing visible. */
+      var cctvWanted = viewMode !== 'walk' || cameraOverlay.classList.contains('open') ||
+        Math.hypot(player.x - OWNER_OFFICE.cx, player.z - 7) < 20;
+      var didCctvWork = false;
+      if (!isSoftwareGL && !degraded && cctvWanted && camTileTimer > (viewMode === 'walk' ? RENDER_STABILITY.cctvTileWalkSec : RENDER_STABILITY.cctvTileSec) && !document.hidden &&
           !(cameraOverlay.classList.contains('open') && camMode === 'single')) {
-        camTileTimer = 0;
+        camTileTimer = 0; didCctvWork = true;
         updateBigScreenTile();
         if (cameraOverlay.classList.contains('open') && camMode === 'grid') drawCameraGridOverlay();
       }
       if (cameraOverlay.classList.contains('open') && camMode === 'single') {
         camOverlayTimer += animDt;
-        if (!isSoftwareGL && camOverlayTimer > 0.28) {
+        if (!isSoftwareGL && !degraded && camOverlayTimer > RENDER_STABILITY.cctvOverlaySec) { didCctvWork = true;
           camOverlayTimer = 0;
           renderCameraView(CAMERAS[camIndex], camCanvas);
           document.getElementById('camStatus').textContent = cameraStatusText(CAMERAS[camIndex]);
         }
       }
+      /* Never stack texture uploads on a CCTV readback frame:
+         that frame already re-rendered the scene + stalled on
+         readRenderTargetPixels. Game/laptop wait one frame. */
       gameTimer += animDt;
-      if (gameTimer > (isSoftwareGL ? 2 : 0.05)) { gameTimer = 0; drawGame(t); gameTex.needsUpdate = true; }
+      if (!didCctvWork && !degraded && gameTimer > (isSoftwareGL ? 2 : RENDER_STABILITY.gameTexSec)) { gameTimer = 0; drawGame(t); gameTex.needsUpdate = true; }
       screenTimer += animDt;
-      if (!isSoftwareGL && screenTimer > (viewMode === 'walk' ? 0.4 : 0.16) && laptopScreens.length) {
+      if (!didCctvWork && !degraded && !isSoftwareGL && screenTimer > (viewMode === 'walk' ? RENDER_STABILITY.laptopTexWalkSec : RENDER_STABILITY.laptopTexSec) && laptopScreens.length) {
         screenTimer = 0;
         var rec = laptopScreens[screenIdx % laptopScreens.length];
         screenIdx++;
@@ -5266,37 +6122,28 @@ export function startOffice(CFG) {
         rec.tex.needsUpdate = true;
       }
       if (viewMode === 'walk') updateWhere();
+      frameCount++;
+      updateStartupReveal(frameCount);
+      if (!isSoftwareGL && !degraded && frameCount >= 24 &&
+          frameCount % RENDER_STABILITY.shadowUpdateEveryFrames === 0)
+        renderer.shadowMap.needsUpdate = true;
       renderer.render(scene, camera);
-      /* HD first: full device pixel ratio. Step down only if the frame rate
-         truly drops for a sustained stretch, and step back up on recovery. */
-      /* Full DPR at load; step down only after sustained slow frames
-         (two consecutive 4-second windows past the first 6 seconds). */
-      if (!isSoftwareGL && performance.now() - pageStart > 6000) {
-        frameAccum += rawDt; frameCount++;
-        if (frameCount >= 240) {
-          var avgDt = frameAccum / frameCount;
-          frameAccum = 0; frameCount = 0;
-          if (avgDt > 0.026) {
-            slowWindows++;
-            if (slowWindows >= 2 && currentRatio > 1.5) {
-              slowWindows = 0;
-              currentRatio = Math.max(1.5, currentRatio - 0.25);
-              renderer.setPixelRatio(currentRatio);
-              resize();
-            }
-          } else {
-            slowWindows = 0;
-            if (avgDt < 0.014 && currentRatio < nativeRatio) {
-              currentRatio = Math.min(nativeRatio, currentRatio + 0.25);
-              renderer.setPixelRatio(currentRatio);
-              resize();
-            }
-          }
-        }
-      }
+      /* No adaptive quality: pixel ratio is fixed for the session
+         (see RENDER_STABILITY). Nothing in this loop may mutate
+         renderer size/ratio/shadow type or camera near/far. */
     } catch (err) {
+      renderErrors++;
+      if (renderErrors >= 5 && !degraded) {
+        /* Crash guard: shed the expensive extras (shadows, CCTV
+           readback, dynamic uploads) instead of error-looping
+           into a tab kill. Core office keeps rendering. */
+        degraded = true;
+        renderer.shadowMap.enabled = false;
+        if (camRT) camRT.dispose();
+      }
       errBox.style.display = 'block';
-      errBox.textContent = 'Render error: ' + err.message;
+      errBox.textContent = 'Render error: ' + err.message +
+        (degraded ? ' (reduced-effects mode)' : '');
     }
   }
   /* HUD from config */
@@ -5317,6 +6164,36 @@ export function startOffice(CFG) {
     AGENTS.forEach(function (x) { if (x.id === id) found = x; });
     return found;
   }
+  /* Live growth: a new project beyond the current plan extends the
+     office (next annex building / upper floor) on demand. */
+  function ensurePlacement(slot) {
+    if (slot < SLOTS.length) return;
+    var strategy = SCALING.strategy;
+    SCALING = planOffice({ roomsNeeded: slot + 1, strategy: strategy });
+    SLOTS = SCALING.placements;
+    if (SCALING.campus) {
+      SCALING.buildings.slice(1).forEach(buildAnnexBuilding);
+      buildCampusPaths();
+    }
+    if (strategy === 'floor')
+      for (var f = 2; f <= SCALING.floors; f++) buildUpperFloor(f);
+    SLOTS.forEach(function (pl, s2) {
+      if (s2 < 6 || roomGroups[s2]) return;
+      var label = (pl.buildingId === 'main' ? 'Floor ' + pl.floor : 'Annex') +
+        ' Room ' + (s2 - 5);
+      roomGroups[s2] = buildRoom({ id: 'empty-' + s2, project: label,
+        sub: 'Empty \u00b7 ready for an agent', accent: '#64748b', accentHex: 0x64748b,
+        state: 'quiet', task: 'No agent assigned yet.', last: '—', credits: null,
+        theme: 'code', boardTitle: label, boardLines: [['Ready for an agent', '#374151']],
+        cx: pl.cx, side: pl.side, y: pl.y, roomSlot: s2, deskIndex: 0 }, { empty: true });
+      emptyRoomSlots[s2] = true;
+      CAMERAS.push(Object.assign({ name: label, desc: 'Empty agent room, ready.' },
+        cctvFrame('project', { cx: pl.cx, side: pl.side, y: pl.y })));
+      CAMERA_NAMES.push(label);
+    });
+    if (window.Clan3DEngine) window.Clan3DEngine.scaling = SCALING;
+    applyTransparentOrder(); collectTopMeshes(); applyTopBlend(topBlend);
+  }
   window.Clan3DEngine = {
     agents: AGENTS,
     seats: seatAlloc,
@@ -5333,22 +6210,44 @@ export function startOffice(CFG) {
     addAgent: function (unit) {
       var existing = findAgent(unit.id);
       if (existing) return existing;
-      var slot = unit.roomSlot != null ? unit.roomSlot : 0;
-      var a = Object.assign({}, unit, SLOTS[slot],
-        { roomSlot: slot, deskIndex: unit.deskIndex || 0 });
+      var slot = Math.max(0, Math.min(unit.roomSlot != null ? unit.roomSlot : 0, 23));
+      ensurePlacement(slot);
+      var pl = SLOTS[slot];
+      var a = Object.assign({}, unit, { cx: pl.cx, side: pl.side, y: pl.y,
+        buildingId: pl.buildingId, floor: pl.floor, placement: pl,
+        roomSlot: slot, deskIndex: unit.deskIndex || 0 });
       AGENTS.push(a);
-      if (!a.deskIndex && !roomGroups[slot]) {
+      if (!a.deskIndex && emptyRoomSlots[slot]) {
+        /* furnished empty overflow room: seat the agent at its desk */
+        delete emptyRoomSlots[slot];
+        buildAgent(a, roomGroups[slot], 0, -3.55);
+        roomCollider(a, 0, -3.55, 0.95, 0.95);
+        CAMERAS.forEach(function (cam) {
+          if (cam.pos && Math.abs(cam.pos.x - (pl.cx + (pl.side < 0 ? 3.7 : -3.7))) < 0.01 &&
+              Math.abs(cam.pos.y - (pl.y + 2.85)) < 0.01) {
+            cam.name = a.project; cam.agentId = a.id;
+          }
+        });
+        drawBigScreenBase(); bigScreenTex.needsUpdate = true;
+      } else if (!a.deskIndex && !roomGroups[slot]) {
         roomGroups[slot] = buildRoom(a);
-        CAMERA_NAMES = AGENTS.filter(function (x) { return !x.deskIndex; })
-          .map(function (x) { return x.project; })
-          .concat([OWNER_OFFICE_LABEL, 'Rest Room', 'Canteen', 'Research Room', 'Lobby', 'Hallway']);
+        CAMERAS.splice(AGENTS.filter(function (x) { return !x.deskIndex; }).length - 1, 0,
+          Object.assign({ name: a.project, agentId: a.id },
+            cctvFrame('project', { cx: a.cx, side: a.side, y: a.y })));
+        CAMERA_NAMES.splice(AGENTS.filter(function (x) { return !x.deskIndex; }).length - 1, 0, a.project);
         drawBigScreenBase(); bigScreenTex.needsUpdate = true;
       } else if (a.deskIndex > 0) {
+        if (!roomGroups[slot]) { /* team desk first: furnish the room */
+          roomGroups[slot] = buildRoom(Object.assign({}, a, { deskIndex: 0 }), { empty: true });
+          emptyRoomSlots[slot] = true;
+        }
         buildTeamAgent(a);
       }
-      collectTopMeshes();
+      applyTransparentOrder(); collectTopMeshes();
       applyTopBlend(topBlend);
       refreshActivityUI();
+      var newAn = agentAnimFor(a);
+      if (newAn) topEventBubble(newAn, 'arrival', 6);
       if (a.activity && a.activity !== 'desk')
         goActivity(a, a.activity, a.bubble || a.project);
       if (a.state === 'permission') startPermissionWalk(a, false);
@@ -5372,8 +6271,9 @@ export function startOffice(CFG) {
       var a = findAgent(id);
       if (!a) return false;
       var an = agentAnimFor(a);
-      if (an && an.group) an.group.visible = true;
-      if (patch.task != null) { a.task = patch.task; a.bubble = String(patch.task).slice(0, 42); }
+      if (an && an.group) { an.offlineHidden = false; an.group.visible = true; }
+      if (patch.task != null) { a.task = patch.task; a.bubble = String(patch.task).slice(0, 42);
+        if (an) topEventBubble(an, 'activity-change', 6); }
       if (patch.credits != null) {
         a.credits = (a.credits || 0) + patch.credits;
         CREDITS_TOTAL = AGENTS.reduce(function (s2, x) { return s2 + (x.credits || 0); }, 0);
@@ -5393,7 +6293,7 @@ export function startOffice(CFG) {
       if (patch.offline) {
         a.state = 'quiet';
         returnToDesk(a, a.project + ' offline', function () {
-          if (an && an.group) an.group.visible = false;
+          if (an && an.group) { an.offlineHidden = true; an.group.visible = false; }
         });
       } else if (patch.activity === 'permission' || patch.state === 'permission') {
         a.state = 'permission';
@@ -5412,19 +6312,64 @@ export function startOffice(CFG) {
       return true;
     },
     setFloorView: function (floor) {
-      floorView = floor;
-      if (floor2Group) floor2Group.visible = floor === 2;
-      showToast(floor === 2 ? 'Floor 2 cutaway \u00b7 ' + SCALING.rooms + ' rooms'
-        : 'Floor 1 \u00b7 ' + SCALING.rooms + ' rooms, ' + SCALING.floors + ' floor(s)');
+      setFloorView(floor);
+      showToast(floorViewLabel(floor, SCALING.floors) + ' view \u00b7 ' +
+        SCALING.rooms + ' rooms');
       return floorView;
     },
-    scaling: SCALING, playSlot: PLAY_SLOT,
+    scaling: SCALING, playSlot: PLAY_SLOT, campusGroup: campusGroup,
     approvePermission: approvePermission,
     refresh: refreshActivityUI
   };
   /* Probe/debug hook (verification only, no UI): CCTV unit visibility
      during a feed render + director follow-cam tracking. */
   window.__clan3dProbe = {
+    scalingState: function () {
+      return { strategy: SCALING.strategy, rooms: SCALING.rooms,
+        floors: SCALING.floors, buildings: SCALING.buildings.map(function (b) {
+          return { id: b.id, rooms: b.rooms }; }),
+        doors: animatedDoors.length, cameras: CAMERAS.length,
+        emptyRooms: Object.keys(emptyRoomSlots).length,
+        agents: AGENTS.map(function (a) {
+          var an = agentAnimFor(a), pos = an ? agentWorldPos(an) : null;
+          return { id: a.id, roomSlot: a.roomSlot, deskIndex: a.deskIndex,
+            buildingId: a.buildingId, floor: a.floor, pos: pos,
+            activity: an ? an.activity : null, mode: an ? an.mode : null };
+        }),
+        floorView: floorView,
+        topTarget: { x: topCam.target.x, z: topCam.target.z, dist: topCam.dist },
+        panBounds: CITY_PLAN.panBounds,
+        player: { x: player.x, y: player.y || 0, z: player.z } };
+    },
+    flickerState: function () {
+      return { nearCoplanar: nearCoplanarPairs(), issues: flickerAuditIssues(),
+        pixelRatio: currentRatio, adaptiveQuality: RENDER_STABILITY.adaptiveQuality,
+        fixedPixelRatio: RENDER_STABILITY.fixedPixelRatio,
+        logarithmicDepthBuffer: RENDER_STABILITY.logarithmicDepthBuffer,
+        shadowMapPx: RENDER_STABILITY.shadowMapPx,
+        shadowNormalBias: RENDER_STABILITY.shadowNormalBias,
+        cameraNear: camera.near, cameraFar: camera.far };
+    },
+    memoryState: function () {
+      var meshes = 0;
+      scene.traverse(function (o) { if (o.isMesh) meshes++; });
+      return { meshes: meshes, merge: mergeStats,
+        estimate: memoryEstimate({ rooms: SLOTS.length, agents: AGENTS.length }),
+        texLoadScale: TEX_LOAD_SCALE, degraded: degraded,
+        rendererInfo: renderer.info.render,
+        geometries: renderer.info.memory.geometries,
+        textures: renderer.info.memory.textures };
+    },
+    walkState: function () {
+      return { sprint: sprintTouch.active(), shift: !!keys['shift'],
+        speedMps: walkSpeedMps(sprintTouch.active() || !!keys['shift']),
+        normalMps: WALK_SPEED.normalMps, sprintMps: WALK_SPEED.sprintMps,
+        substepM: WALK_SPEED.substepM,
+        player: { x: player.x, y: player.y || 0, z: player.z },
+        eyeY: stairEyeY(player.x, player.z, player.y || 0, SCALING.floors),
+        staircaseCams: CAMERAS.filter(function (c) {
+          return c.name.indexOf('Staircase') === 0; }).length };
+    },
     cctvUnitCount: function () { return cctvUnits.length; },
     cctvUnitsVisible: function () {
       return cctvUnits.filter(function (u) { return u.visible; }).length;
@@ -5447,6 +6392,23 @@ export function startOffice(CFG) {
         groups: windowGroups.map(function (g) {
           return { x: g.position.x, z: g.position.z, scaleY: g.scale.y };
         }) };
+    },
+    bubbleState: function () {
+      var now = performance.now() / 1000;
+      return animatedAgents.map(function (an) {
+        return { id: an.agent.id, activity: an.activity,
+          speechVisible: !!(an.speechBubble && an.speechBubble.visible),
+          speechText: an.lifeBubble ? an.lifeBubble.text : null,
+          greetVisible: !!(an.greetBubble && an.greetBubble.visible),
+          permVisible: !!(an.permBubble && an.permBubble.visible &&
+            an.permBubble.material.opacity > 0),
+          activityVisible: !!(an.activitySprite && an.activitySprite.visible &&
+            an.activitySprite.material.opacity > 0),
+          topBubbleVisible: !!(an.bubble && an.bubble.visible &&
+            an.bubble.material.opacity > 0),
+          topBubbleUntil: an.bubble ? an.bubble.userData.eventBubbleUntil : null,
+          topBubbleActive: !!(an.bubble && now < an.bubble.userData.eventBubbleUntil) };
+      });
     },
     receptionistState: function () {
       var an = receptionAnim();

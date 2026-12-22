@@ -10,8 +10,127 @@ function cleanTask(task) {
   return String(task || "").replace(/\s+/g, " ").trim().replace(/\.+$/, "");
 }
 
-// Rotating walk-view lines for one agent. First line greets, then a
-// think-bubble about the real task, then an activity-fitting line.
+// Message bubbles are event-driven, never ambient decoration. A bubble
+// may appear only for a named event below, stays for a short duration,
+// then hides and cools down. Social/invite/greeting lines additionally
+// need an audience: the walk-view player nearby, or another agent
+// nearby (e.g. a gaming agent asks "Do you wanna play?" only when
+// someone is around; the receptionist greets only when someone comes
+// to her desk or talks to her). Directed interactions (talk, review,
+// director-tour stop, permission) carry their own audience.
+export const BUBBLE_RULES = {
+  proximityRadius: 4.6,      // walk player near an agent
+  greetingRadius: 2.7,       // close enough for a wave/greeting
+  receptionRadius: 4.6,      // walk player approaching reception desk
+  receptionAgentRadius: 2.2, // another agent arriving at the desk
+  audienceRadius: 4.6,       // another agent counts as "someone around"
+  showSec: 4.5,              // default bubble lifetime
+  cooldownSec: 25,           // quiet period after a proximity bubble
+  eventCooldownSec: 8,       // quiet period after an activity bubble
+};
+export const BUBBLE_EVENTS = [
+  "proximity", "greeting", "talk", "arrival", "activity-change",
+  "permission", "review", "tour",
+];
+const AUDIENCE_EVENTS = new Set(["proximity", "greeting", "arrival", "activity-change"]);
+
+// Is anyone around this speaker? By default only the embodied
+// walk-view player counts: agents merely being near each other in
+// shared rooms must not keep activity/research bubbles firing.
+// Callers for the two social exceptions (gaming invite, receptionist
+// welcome) pass { allowAgents: true } explicitly.
+// Floor-aware proximity: true 3D distance AND same floor. The floor
+// gate matters: at the same x/z one floor up (dy = 3.6m) the plain
+// 3D distance can still be inside a 4.6m radius, which showed
+// "Talk to ..." / greetings through the slab. dy must be well under
+// half a floor height, so mid-staircase counts as neither floor.
+export const SAME_FLOOR_MAX_DY_M = 1.2;
+export function sameFloorProximity(a, b, radius) {
+  if (!a || !b) return false;
+  const dy = Math.abs((a.y || 0) - (b.y || 0));
+  if (dy > SAME_FLOOR_MAX_DY_M) return false;
+  const r = radius == null ? BUBBLE_RULES.audienceRadius : radius;
+  return Math.hypot(a.x - b.x, dy, a.z - b.z) <= r;
+}
+// Walk speeds + second-finger sprint. While the joystick finger is
+// down, a second finger tap/hold anywhere on the walk canvas (or on
+// the joystick itself) sprints; releasing it returns to normal speed
+// instantly. The sprint finger is inert for look/pick/pinch, so it
+// can never jump the camera. Desktop equivalent is holding Shift.
+// movePlayer substeps at substepM, so a sprint frame (5.2m/s at the
+// 50ms dt cap = 0.26m) is split into <=0.08m collision steps and
+// cannot tunnel through stair rails, walls or annex doors.
+export const WALK_SPEED = { normalMps: 3.1, sprintMps: 5.2, substepM: 0.08 };
+export function walkSpeedMps(sprint) {
+  return sprint ? WALK_SPEED.sprintMps : WALK_SPEED.normalMps;
+}
+export function createSecondFingerSprint() {
+  let moveId = null, sprintId = null;
+  return {
+    moveStart(id) { if (moveId === null) moveId = id; return sprintId !== null; },
+    // Only a finger that starts AFTER the joystick finger can sprint;
+    // a look finger already down never converts mid-drag.
+    sprintStart(id) {
+      if (moveId !== null && id !== moveId && sprintId === null) sprintId = id;
+      return sprintId !== null && id === sprintId;
+    },
+    isSprint(id) { return sprintId !== null && id === sprintId; },
+    end(id) {
+      if (id === sprintId) sprintId = null;
+      else if (id === moveId) { moveId = null; sprintId = null; }
+      return sprintId !== null;
+    },
+    active() { return moveId !== null && sprintId !== null; },
+    reset() { moveId = null; sprintId = null; },
+  };
+}
+export function bubbleAudience(speaker, others, player, viewMode, radius, opts = {}) {
+  const r = radius == null ? BUBBLE_RULES.audienceRadius : radius;
+  if (!speaker) return false;
+  if (viewMode === "walk" && player &&
+      sameFloorProximity(player, speaker, r)) return true;
+  if (!opts.allowAgents) return false;
+  return (others || []).some(o => o && o !== speaker &&
+    sameFloorProximity(o, speaker, r));
+}
+
+// Edge trigger for proximity: only a recorded outside -> inside
+// transition fires. The first sample (undefined) never fires, so
+// spawning/loading already near someone shows zero bubbles.
+export function edgeEntered(previous, near) {
+  return previous === false && near === true;
+}
+
+// Per-agent bubble gate. trigger() returns true only when the bubble
+// may show now: known event, audience present when required, not
+// already showing, and cooldown elapsed. Idle/rotating triggers are
+// rejected outright, so no caller can keep a bubble up permanently.
+export function createBubbleGate() {
+  const state = new Map(); // id -> {until, cooldownUntil, event}
+  return {
+    trigger(id, event, now, opts = {}) {
+      if (!BUBBLE_EVENTS.includes(event)) return false;
+      if (AUDIENCE_EVENTS.has(event) && !opts.audience && !opts.force) return false;
+      const cur = state.get(id);
+      if (cur && now < cur.until && !opts.force) return false;
+      if (cur && now < cur.cooldownUntil && !opts.force) return false;
+      const show = opts.duration == null ? BUBBLE_RULES.showSec : opts.duration;
+      const cool = opts.cooldown == null ? BUBBLE_RULES.cooldownSec : opts.cooldown;
+      state.set(id, { until: now + show, cooldownUntil: now + show + cool, event });
+      return true;
+    },
+    active(id, now) {
+      const cur = state.get(id);
+      return !!cur && now < cur.until;
+    },
+    clear(id) { state.delete(id); },
+  };
+}
+
+// Walk-view lines for one agent, chosen by context. First line greets
+// (or invites, when gaming), then a think-bubble about the real task,
+// then an activity-fitting line. Callers show ONE line per event via
+// the bubble gate — never rotate these continuously.
 export function speechLines(agent, activity) {
   const name = agent.agentName || agent.name || agent.project || "Agent";
   const project = agent.project || "this project";
@@ -26,7 +145,7 @@ export function speechLines(agent, activity) {
     return lines;
   }
   if (agent.id === "assistant") {
-    lines.push({ kind: "speech", text: `Hello! I'm ${name}, coordinating the agents in this office.` });
+    lines.push({ kind: "speech", text: `Hello! I'm ${name}. Tap Talk if you need me.` });
     lines.push({ kind: "think", text: "Watching the permission queue and who needs help…" });
     return lines;
   }
@@ -100,12 +219,16 @@ export function tourStops(agents, slots) {
     const s = slots[slot] || { side: a.side || -1, cx: a.cx || 0 };
     stops.push({
       agentId: a.id, project: a.project, cx: s.cx, side: s.side,
-      door: { x: s.cx, z: s.side * 2.7 },
-      inside: { x: s.cx, z: s.side * 7.6 },
-      agentHome: { x: s.cx, z: s.side * 10.55 },
+      roomSlot: slot, placement: s,
+      buildingId: s.buildingId || "main", floor: s.floor || 1, y: s.y || 0,
+      door: { x: s.cx, z: s.side * 2.7, y: s.y || 0 },
+      inside: { x: s.cx, z: s.side * 7.6, y: s.y || 0 },
+      agentHome: { x: s.cx, z: s.side * 10.55, y: s.y || 0 },
     });
   }
-  return stops.sort((p, q) => (p.side - q.side) || (p.cx - q.cx));
+  return stops.sort((p, q) => (p.floor - q.floor) ||
+    String(p.buildingId).localeCompare(String(q.buildingId)) ||
+    (p.side - q.side) || (p.cx - q.cx));
 }
 
 // CCTV framing: camera INSIDE the room near the door corner, tight FOV,
@@ -115,9 +238,10 @@ export function tourStops(agents, slots) {
 export function cctvFrame(kind, slot) {
   if (kind === "project" || kind === "owner" || kind === "rest") {
     const cx = slot.cx, side = slot.side;
+    const y0 = slot.y || 0;
     return {
-      pos: { x: cx + (side < 0 ? 3.7 : -3.7), y: 2.85, z: side * 3.1 },
-      look: { x: cx - (side < 0 ? 0.4 : -0.4), y: 0.85, z: side * 9.4 },
+      pos: { x: cx + (side < 0 ? 3.7 : -3.7), y: y0 + 2.85, z: side * 3.1 },
+      look: { x: cx - (side < 0 ? 0.4 : -0.4), y: y0 + 0.85, z: side * 9.4 },
       fov: 50, near: 0.1, far: 16,
       bounds: { minX: cx - 4.45, maxX: cx + 4.45, minZ: Math.min(side * 2, side * 12), maxZ: Math.max(side * 2, side * 12) },
     };
@@ -552,11 +676,14 @@ export const FURNITURE_RECTS = [
     rect(`meetingChairS${x}`, x, 0.95, 0.5, 0.5),
     rect(`meetingChairN${x}`, x, -0.95, 0.5, 0.5)]),
   // Owner cabin: assistant desk shifted toward the north wall to fill
-  // the gap; its flower pot moved to the owner's left (south-west)
-  // corner at the standard corner offset.
+  // the gap; its flower pot at the owner's left-hand corner (east
+  // side, mirrored from the wrong south-west side) at the
+  // standard corner offset. The pre-existing corner plant swaps to
+  // the vacated south-west corner so no two pots overlap.
   rect("assistantDesk", 14.45, 3.1, 2.7, 1.0),
   rect("ownerDesk", 17.5, 9.7, 3.85, 1.4),
-  rect("ownerLeftPlant", 13.6, 11.45, 0.6, 0.6),
+  rect("ownerLeftPlant", 21.4, 11.45, 0.6, 0.6),
+  rect("ownerSwapPlant", 13.6, 11.45, 0.6, 0.6),
   rect("hallPlantE1", 20.9, -1.25, 0.55, 0.55),
   rect("hallPlantW1", -13.2, -1.3, 0.5, 0.5),
   rect("hallPlantW2", -13.2, 1.3, 0.5, 0.5),
@@ -639,19 +766,24 @@ export function layoutAuditIssues(seats = []) {
   for (const s of seats.filter((s) => s.zone === "research"))
     if (hit(rPlant, rect(s.id, s.x, s.z, 0.6, 0.6)))
       issues.push(`researchPlant overlaps seat ${s.id}`);
-  // Owner-cabin pot (owner's left corner) + assistant desk: clear of
-  // owner desk, big screen (east wall), CCTV corner (north-west),
-  // south windows; door swing/entry covered by the generic audit.
+  // Owner-cabin pot (owner's left-hand corner, east side) + swapped
+  // plant + assistant desk: clear of owner desk, big screen (east
+  // wall), shelf, CCTV corner (north-west), south windows; door
+  // swing/entry covered by the generic audit.
   const oPlant = FURNITURE_RECTS.find((f) => f.name === "ownerLeftPlant");
   const aDesk = FURNITURE_RECTS.find((f) => f.name === "assistantDesk");
   const ownerFixed = {
     ownerBigScreen: { minX: 21.7, maxX: 22, minZ: 3.7, maxZ: 8.5 },
     ownerCctvCorner: { minX: 13.2, maxX: 13.9, minZ: 2.3, maxZ: 3.0 },
     ownerSouthWindow: { minX: 13.3, maxX: 15.3, minZ: 11.8, maxZ: 12.2 },
+    ownerSouthWindowE: { minX: 19.7, maxX: 21.7, minZ: 11.8, maxZ: 12.2 },
+    ownerShelf: { minX: 21.35, maxX: 21.95, minZ: 9.4, maxZ: 11.1 },
     ownerSofa: { minX: 13.0, maxX: 14.1, minZ: 4.25, maxZ: 6.75 },
   };
+  const swapPlant = FURNITURE_RECTS.find((f) => f.name === "ownerSwapPlant");
   for (const [name, o] of Object.entries(ownerFixed)) {
     if (hit(oPlant, o)) issues.push(`ownerLeftPlant overlaps ${name}`);
+    if (swapPlant && hit(swapPlant, o)) issues.push(`ownerSwapPlant overlaps ${name}`);
     if (hit(aDesk, o) && name !== "ownerCctvCorner")
       issues.push(`assistantDesk overlaps ${name}`);
   }

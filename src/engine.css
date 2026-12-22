@@ -114,6 +114,8 @@
     box-shadow: 0 6px 18px rgba(0,0,0,0.4); pointer-events: none;
   }
   #joystick.auto { border-color: #2ee06f; box-shadow: 0 0 0 3px rgba(46,224,111,0.3); }
+  #joystick.sprint { border-color: #f5b93f; box-shadow: 0 0 0 3px rgba(245,185,63,0.45); }
+  #joystick.sprint #knob { background: radial-gradient(circle at 35% 30%, #ffe9b8, #f5b93f 65%, #d99413); }
   #joyLabel {
     position: fixed; left: 18px; width: 124px; text-align: center; z-index: 20; pointer-events: none;
     bottom: calc(max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)) + 4px);

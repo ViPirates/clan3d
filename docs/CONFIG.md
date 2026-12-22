@@ -30,9 +30,11 @@ back to auto mode with a message naming the first error.
 |---|---|---|---|
 | `company` | string | no | Shown on the building sign and HUD. Default `My Clan`. |
 | `owner.name` / `owner.title` | string | no | Person in the owner cabin. Defaults `Owner` / `Founder`. |
+| `scaling.strategy` | enum | no | Overflow past the default 6 rooms (up to 24): `campus` (default, annex building with agent rooms only) or `floor` (furnished upper floors + staircase). See [OFFICE-SCALING.md](OFFICE-SCALING.md). |
 | `receptionist.name` | string | no | Receptionist at the main entrance desk. Default `Mia`. |
+| `assistant.name` | string | no | Assistant in the owner cabin. Default `Assistant`. |
 | `workflow` | string[] | no | Your pipeline stages (displayed in docs/panels). |
-| `agents` | array | **yes** | 1–8 shown in the office. |
+| `agents` | array | **yes** | Up to 24 shown (one room each; overflow beyond 6 goes to annex/floors). |
 | `agents[].id` | string | **yes** | Unique; live events address agents by this id. |
 | `agents[].name` | string | **yes** | Label above the agent. |
 | `agents[].role` | string | no | e.g. Researcher, Builder, Reviewer. |

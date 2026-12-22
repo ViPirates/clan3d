@@ -19,5 +19,5 @@
     "test": "node --test tests/clan3d.test.js tests/workflow.test.js tests/office-life.test.js tests/refresh.test.js"
   },
   "type": "module",
-  "version": "0.20.1"
+  "version": "0.21.0"
 }

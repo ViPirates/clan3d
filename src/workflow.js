@@ -1,11 +1,12 @@
 // Clan3D multi-project agent workflow allocation. Pure module.
 // Turns a live agent state (from src/events.js) into office rooms:
-// one room per project (cap 6 rendered, extras listed), multiple agents
+// one room per project (cap 24 rendered across main + annex/floors,
+// extras listed), multiple agents
 // per project room at separate desks (cap per room, overflow listed),
 // subagents seated beside their parent, and a permission queue listing
 // every agent waiting on the owner.
 
-export const MAX_PROJECT_ROOMS = 6;
+export const MAX_PROJECT_ROOMS = 24;
 export const MAX_AGENTS_PER_ROOM = 3; // main desk + 2 team desks
 
 // agents: object/array of {id, name, project, parentId, status, activity,

@@ -50,7 +50,7 @@ test("seats: overflow order rest -> canteen -> research -> lobby -> waiting queu
   assert.equal(count("research"), 6);
   assert.equal(count("lobby"), 3);
   assert.equal(count("waiting"), 6);
-  // order is exactly Vi's chain
+  // overflow order is exactly the documented chain
   assert.deepEqual([...new Set(zones)], ["gaming", "canteen", "research", "lobby", "waiting"]);
   assert.ok(minPairwiseDistance(alloc.occupancy()) >= MIN_SEAT_SPACING);
   // beyond waiting spots: null (agent stays at desk, never overlaps)
@@ -104,11 +104,19 @@ test("workflow: caps are honest — extra projects/agents listed, permission que
       agents[`p${p}a${i}`] = { id: `p${p}a${i}`, name: `A${p}-${i}`, project: `proj-${p}`,
         status: i === 0 ? "needs_permission" : "working", permissionRequest: `Allow thing ${p}?` };
   const alloc = allocateWorkflow(agents);
-  assert.equal(alloc.rooms.length, 6);
-  assert.equal(alloc.overflowProjects.length, 2);
-  assert.equal(alloc.overflowAgents.length, 12); // 6 rooms x 2 over desk cap
+  assert.equal(alloc.rooms.length, 8); // 24-room cap: all 8 projects seated
+  assert.equal(alloc.overflowProjects.length, 0);
+  assert.equal(alloc.overflowAgents.length, 16); // 8 rooms x 2 over desk cap
   assert.equal(alloc.permissionQueue.length, 8); // every waiting agent listed
-  assert.equal(alloc.renderedAgents, 18);
+  assert.equal(alloc.renderedAgents, 24);
+  // beyond 24 projects: extras listed, never dropped
+  const big = {};
+  for (let p = 0; p < 30; p++)
+    big[`b${p}`] = { id: `b${p}`, name: `B${p}`, project: `big-${p}`, status: "working" };
+  const allocBig = allocateWorkflow(big);
+  assert.equal(allocBig.rooms.length, 24);
+  assert.equal(allocBig.overflowProjects.length, 6);
+  assert.equal(allocBig.renderedAgents, 24);
 });
 
 test("workflow: live office config maps rooms/desks, credits never invented", () => {

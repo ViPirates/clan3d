@@ -11,6 +11,7 @@ import { parseLocationRoute, parseSwapInput, swapUrlFor, bookmarkletCode,
 import { demoOfficeConfig, scanToOfficeConfig, configToOfficeConfig, ownerToOfficeConfig, liveOfficeConfig, engineActivityFor, esc } from "./office-config.js";
 import { applyEvent } from "./events.js";
 import { markStaleAgents, STALE_DEFAULT_MS } from "./office-life.js";
+import { nextFloorView, floorViewLabel } from "./scaling.js";
 import { planRefresh, cacheKeysToClear, formatUpdated, refreshFeedback, REFRESH_MARKER, staleWarningState, staleSnoozeUntil } from "./refresh.js";
 
 window.THREE = THREE;
@@ -76,14 +77,23 @@ async function bootOffice(officeCfg) {
   startOffice(officeCfg);
   // Smart scaling: floor toggle appears only when the plan has 2+ floors
   const fb = $("#clanFloorBtn");
-  if (fb && officeCfg.scaling?.floors > 1) {
+  const maxFloor = officeCfg.scaling?.floors || 1;
+  if (fb && maxFloor > 1) {
     fb.hidden = false;
-    let floor = 1;
-    fb.onclick = () => {
-      floor = floor === 1 ? 2 : 1;
-      window.Clan3DEngine?.setFloorView(floor);
-      fb.textContent = floor === 2 ? "Floor 1" : "Floor 2";
+    let state = 1;
+    const render = () => {
+      fb.textContent = floorViewLabel(state, maxFloor) + " \u25be";
+      fb.setAttribute("aria-pressed", state !== 1 ? "true" : "false");
+      fb.title = "Switch floor view (now " + floorViewLabel(state, maxFloor) + ")";
+      fb.classList.toggle("active", state !== 1);
     };
+    render();
+    window.Clan3DEngine?.setFloorView(state);
+    fb.addEventListener("click", () => {
+      state = nextFloorView(state, maxFloor);
+      window.Clan3DEngine?.setFloorView(state);
+      render();
+    });
   }
 }
 function toast(msg) {

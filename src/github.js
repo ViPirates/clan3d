@@ -226,7 +226,7 @@ const ROOM_COLORS = { frontend:"#0ea5e9", backend:"#22c55e", qa:"#f59e0b", docs:
   devops:"#fb7185", mobile:"#34d399", design:"#f472b6", data:"#facc15", core:"#60a5fa",
   tools:"#94a3b8", generic:"#38bdf8" };
 
-export function deriveRooms(analysis, cap = 6) {
+export function deriveRooms(analysis, cap = 24) {
   // Candidate folders: top-level, plus meaningful second-level under src/packages/apps.
   const candidates = analysis.folders.filter(f => {
     const depth = f.path.split("/").length;
@@ -568,7 +568,7 @@ export function repoActivity(repo, now = Date.now()) {
 
 // Rooms = most recently active repos, forks/archived deprioritised
 // (never hidden — every repo stays in the Repos panel list).
-export function selectRoomRepos(repos, cap = 6) {
+export function selectRoomRepos(repos, cap = 24) {
   const byPush = (a, b) => new Date(b.pushed_at || 0) - new Date(a.pushed_at || 0);
   const primary = repos.filter(r => !r.fork && !r.archived).sort(byPush);
   const rest = repos.filter(r => r.fork || r.archived).sort(byPush);

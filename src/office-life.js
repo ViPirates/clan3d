@@ -34,6 +34,56 @@ export const BUBBLE_EVENTS = [
 ];
 const AUDIENCE_EVENTS = new Set(["proximity", "greeting", "arrival", "activity-change"]);
 
+// Every message bubble is sized from its own text: short messages get
+// a small bubble, longer messages grow wider first, then wrap into a
+// taller bubble, always within readable caps. Pure + deterministic so
+// speech/think, name labels, top task/activity and permission bubbles
+// all share one sizing rule (engine draws exactly lineTexts).
+export function wrapBubbleLines(text, charsPerLine, maxLines = 4) {
+  const clean = String(text == null ? "" : text).replace(/\s+/g, " ").trim();
+  const cap = Math.max(4, Math.floor(charsPerLine) || 4);
+  if (!clean) return { lines: [""], truncated: false };
+  const words = [];
+  for (const word of clean.split(" "))
+    for (let i = 0; i < word.length; i += cap) words.push(word.slice(i, i + cap));
+  const lines = []; let line = "";
+  for (const word of words) {
+    const test = line ? `${line} ${word}` : word;
+    if (test.length > cap && line) { lines.push(line); line = word; }
+    else line = test;
+  }
+  if (line) lines.push(line);
+  const limit = Math.max(1, maxLines || 1);
+  if (lines.length <= limit) return { lines, truncated: false };
+  const kept = lines.slice(0, limit);
+  kept[limit - 1] = `${kept[limit - 1].slice(0, Math.max(1, cap - 3)).trimEnd()}...`;
+  return { lines: kept, truncated: true };
+}
+const BUBBLE_SIZE_PRESETS = {
+  speech: { minW: 1.15, maxW: 3.05, charW: 0.078, padW: 0.42, baseH: 0.43, lineH: 0.21, maxLines: 4 },
+  think: { minW: 1.15, maxW: 3.05, charW: 0.078, padW: 0.42, baseH: 0.43, lineH: 0.21, maxLines: 4 },
+  label: { minW: 0.95, maxW: 2.35, charW: 0.105, padW: 0.55, baseH: 0.16, lineH: 0.24, maxLines: 1 },
+  top: { minW: 1.5, maxW: 4.8, charW: 0.13, padW: 0.5, baseH: 0.55, lineH: 0.34, maxLines: 3 },
+  activity: { minW: 1.5, maxW: 4.8, charW: 0.13, padW: 0.5, baseH: 0.55, lineH: 0.34, maxLines: 3 },
+  // Permission text is the request line; the fixed heading adds a line.
+  permission: { minW: 1.9, maxW: 2.6, charW: 0.082, padW: 0.42, baseH: 0.5, lineH: 0.3, maxLines: 3, heading: "Needs your permission", headingCharW: 0.095 },
+};
+export function bubbleSizeForMessage(text, opts = {}) {
+  const kind = BUBBLE_SIZE_PRESETS[opts.kind] ? opts.kind : "speech";
+  const p = { ...BUBBLE_SIZE_PRESETS[kind] };
+  if (opts.maxW) p.maxW = Math.max(p.minW, opts.maxW);
+  if (opts.minW) p.minW = Math.min(p.maxW, opts.minW);
+  const clean = String(text == null ? "" : text).replace(/\s+/g, " ").trim();
+  const charsPerLine = Math.max(4, Math.floor((p.maxW - p.padW) / p.charW));
+  const wrapped = wrapBubbleLines(clean, charsPerLine, p.maxLines);
+  const longest = Math.max(0, ...wrapped.lines.map((l) => l.length));
+  let w = Math.min(p.maxW, Math.max(p.minW, p.padW + longest * p.charW));
+  if (p.heading) w = Math.min(p.maxW, Math.max(w, p.padW + p.heading.length * p.headingCharW));
+  const lines = wrapped.lines.length + (p.heading ? 1 : 0);
+  return { kind, w: +w.toFixed(3), h: +(p.baseH + lines * p.lineH).toFixed(3),
+    lines, lineTexts: wrapped.lines, charsPerLine, truncated: wrapped.truncated };
+}
+
 // Is anyone around this speaker? By default only the embodied
 // walk-view player counts: agents merely being near each other in
 // shared rooms must not keep activity/research bubbles firing.

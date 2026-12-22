@@ -6,7 +6,7 @@ import { createSeatAllocator, SEAT_CATALOGUE, WAITING_SPOTS } from './seats.js';
 import { planOffice, routeToMainHall, routeFromMainHall, routeBetweenRooms, SCALING as SCALING_STD, cityPlanFor, floorVisible, floorViewLabel, floorLayerPlan, RENDER_STABILITY, STAIRWELL, STAIR_SIDE_ROOMS, STAIRCASE_WINDOW, stairGroundY, stairEyeY, staircaseCctvFrame, nearCoplanarPairs, flickerAuditIssues, canvasTexScale, MEMORY_BUDGET, memoryEstimate, textureLoadScale } from './scaling.js';
 import { speechLines, createBubbleGate, bubbleAudience, sameFloorProximity, edgeEntered, BUBBLE_RULES, tourReply, tourStops, cctvFrame, controllerVisible, reviewLines, createActivityScheduler, withCctvUnitsHidden, followCamPose, clampFollowPos, createDoorState,
   TOP_WALL_HEIGHT, TOP_DOOR_HEIGHT, DOOR_PANEL_HEIGHT, receptionGreetings, RECEPTIONIST, WINDOW_OPENINGS, WALL_LINES, planResearchVisit, RESEARCH_SPOTS, researchBubble,
-  BOOKSHELF, BOOK_PAGE, bookPageFlipAngle, researchShelfYaw, WALK_SPEED, walkSpeedMps, createSecondFingerSprint, createWindowToggle, OWNER_CABIN, COFFEE_SERVICE, coffeeServicePlan, createCoffeeScheduler, coffeeBrewState, coffeeHandoverState, cleanBubbleText, TOP_VIEW_PACKING, topViewPackingIssues, OWNER_BUBBLE_LAYOUT, ownerBubbleLayout, ownerBubbleIssues, bubbleFadeOpacity } from './office-life.js';
+  BOOKSHELF, BOOK_PAGE, bookPageFlipAngle, researchShelfYaw, WALK_SPEED, walkSpeedMps, createSecondFingerSprint, createWindowToggle, OWNER_CABIN, COFFEE_SERVICE, coffeeServicePlan, createCoffeeScheduler, coffeeBrewState, coffeeHandoverState, cleanBubbleText, TOP_VIEW_PACKING, topViewPackingIssues, OWNER_BUBBLE_LAYOUT, ownerBubbleLayout, ownerBubbleIssues, bubbleFadeOpacity, bubbleSizeForMessage } from './office-life.js';
 import { DIRECTOR_MASTERPIECES_DATA_URI } from './director-masterpieces.js';
 const THREE = window.THREE;
 export function startOffice(CFG) {
@@ -1229,6 +1229,29 @@ export function startOffice(CFG) {
     topOnlySprites.push(sp);
     return sp;
   }
+  /* Message bubble sprite sized from its text (not signage): short
+     text = small bubble, long text wraps taller/wider within caps. */
+  function messageSprite(text, accentCss, kind, opts) {
+    var size = bubbleSizeForMessage(text, Object.assign({ kind: kind || 'top' }, opts || {}));
+    var px = 150, cw = Math.round(size.w * px), ch = Math.round(size.h * px);
+    var tex = canvasTex(cw, ch, function (ctx) {
+      ctx.fillStyle = 'rgba(255,255,255,0.97)'; ctx.fillRect(0, 0, cw, ch);
+      ctx.strokeStyle = accentCss; ctx.lineWidth = 7;
+      ctx.strokeRect(4, 4, cw - 8, ch - 8);
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#17202c'; ctx.font = '700 36px Arial';
+      var lineH = 0.34 * px;
+      var y0 = ch / 2 - (size.lineTexts.length - 1) * lineH / 2;
+      size.lineTexts.forEach(function (line, i) { ctx.fillText(line, cw / 2, y0 + i * lineH); });
+      ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    });
+    var sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, opacity: 0 }));
+    sp.scale.set(size.w, size.h, 1); sp.visible = false; sp.renderOrder = 20;
+    sp.userData.signage = false; sp.userData.messageBubble = true;
+    sp.userData.bubbleSize = size; sp.userData.bubbleText = text;
+    topOnlySprites.push(sp);
+    return sp;
+  }
   function roomTopSign(parent, title, sub, accentCss, x, y, z, agentId, scaleW) {
     var sp = topSprite(title, sub, accentCss, scaleW || 7.6, (scaleW || 7.6) / 4, true);
     sp.position.set(x, y, z);
@@ -1337,32 +1360,44 @@ export function startOffice(CFG) {
       ctx.fillText(labelText, 92, h / 2 + 2);
     });
     var sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: labelTex, transparent: true, depthWrite: false }));
-    sprite.scale.set(1.85, 0.435, 1); sprite.position.set(0, 1.98, 0); sprite.renderOrder = 21;
+    var labelSize = bubbleSizeForMessage(a.label || a.project, { kind: 'label' });
+    sprite.scale.set(labelSize.w, labelSize.h, 1); sprite.position.set(0, 1.98, 0); sprite.renderOrder = 21;
+    sprite.userData.bubbleSize = labelSize;
     sprite.userData.agentId = a.id; g.add(sprite);
     /* small task bubble, Top View only */
-    var bubble = topSprite(a.bubble, null, a.accent, 5.2, 0.97, false); bubble.userData.showBelowDist = 38;
-    bubble.userData.signage = false; bubble.userData.messageBubble = true;
+    var bubble = messageSprite(a.bubble, a.accent, 'top',
+      a.id === 'owner' ? { maxW: OWNER_BUBBLE_LAYOUT.top.top.w } : null);
+    bubble.userData.showBelowDist = 38;
     bubble.userData.eventBubbleUntil = 0; bubble.visible = false; bubble.material.opacity = 0; /* default hidden */
-    bubble.position.set(0, 3.1, 0); bubble.userData.agentId = a.id; g.add(bubble);
+    bubble.position.set(0, 2.65 + bubble.userData.bubbleSize.h / 2, 0);
+    bubble.userData.agentId = a.id; g.add(bubble);
     clickTargets.push(bubble);
     /* permission speech bubble (real request text, or clearly marked demo) */
-    var permTex = canvasTex(640, 214, function (ctx, w0, h0) { ctx.scale(w0 / 900, h0 / 300); var w = 900, h = 300;
+    var permText = a.permissionRequest || 'Demo preview \u2014 not a real request';
+    var permSize = bubbleSizeForMessage(permText, { kind: 'permission' });
+    var permPx = 190, permW = Math.round(permSize.w * permPx), permH = Math.round(permSize.h * permPx);
+    var permTex = canvasTex(permW, permH, function (ctx) {
       ctx.fillStyle = 'rgba(255,251,235,0.97)';
       ctx.beginPath();
-      if (ctx.roundRect) ctx.roundRect(8, 8, w - 16, h - 56, 40); else ctx.rect(8, 8, w - 16, h - 56);
+      if (ctx.roundRect) ctx.roundRect(6, 6, permW - 12, permH - 44, 34); else ctx.rect(6, 6, permW - 12, permH - 44);
       ctx.fill();
-      ctx.strokeStyle = '#f5b93f'; ctx.lineWidth = 8; ctx.stroke();
+      ctx.strokeStyle = '#f5b93f'; ctx.lineWidth = 7; ctx.stroke();
       ctx.fillStyle = 'rgba(255,251,235,0.97)';
-      ctx.beginPath(); ctx.moveTo(w / 2 - 34, h - 50); ctx.lineTo(w / 2 + 34, h - 50); ctx.lineTo(w / 2, h - 6); ctx.closePath(); ctx.fill();
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#7c4a03'; ctx.font = '800 58px Arial';
-      ctx.fillText('Needs your permission', w / 2, 104);
-      ctx.fillStyle = '#526173'; ctx.font = '600 42px Arial';
-      ctx.fillText(a.permissionRequest || 'Demo preview \u2014 not a real request', w / 2, 182);
-      ctx.textAlign = 'left';
+      ctx.beginPath(); ctx.moveTo(permW / 2 - 28, permH - 40); ctx.lineTo(permW / 2 + 28, permH - 40);
+      ctx.lineTo(permW / 2, permH - 6); ctx.closePath(); ctx.fill();
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#7c4a03'; ctx.font = '800 34px Arial';
+      ctx.fillText('Needs your permission', permW / 2, 42);
+      ctx.fillStyle = '#526173'; ctx.font = '600 30px Arial';
+      permSize.lineTexts.forEach(function (line, i) {
+        ctx.fillText(line, permW / 2, 42 + (i + 1) * 0.3 * permPx);
+      });
+      ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
     });
     var permBubble = new THREE.Sprite(new THREE.SpriteMaterial({ map: permTex, transparent: true, depthWrite: false, opacity: 0 }));
-    permBubble.scale.set(5.6, 1.86, 1); permBubble.position.set(0, 3.35, 0);
+    permBubble.scale.set(permSize.w, permSize.h, 1);
+    permBubble.position.set(0, 2.7 + permSize.h / 2, 0);
+    permBubble.userData.bubbleSize = permSize;
     permBubble.visible = false; permBubble.renderOrder = 30; g.add(permBubble);
     /* No legacy greeting sprite: the gated speech bubble is the
        only message bubble (welcome/coordinating text included). */
@@ -1374,7 +1409,7 @@ export function startOffice(CFG) {
     speechTex.colorSpace = THREE.SRGBColorSpace;
     var speechBubble = new THREE.Sprite(new THREE.SpriteMaterial({
       map: speechTex, transparent: true, depthWrite: false, opacity: 0 }));
-    speechBubble.scale.set(2.6, 0.98, 1);
+    speechBubble.scale.set(1.15, 0.64, 1);
     speechBubble.position.set(0, 2.55, 0);
     speechBubble.visible = false;
     speechBubble.renderOrder = 33;
@@ -4276,11 +4311,23 @@ export function startOffice(CFG) {
     var yaw = an.yawWorld == null
       ? (an.agent.parentTransform ? an.agent.parentTransform.yaw
         : an.agent.side < 0 ? 0 : Math.PI) : an.yawWorld;
-    var dx = layout.centreX - wp.x, dz = 0;
+    /* Message-sized within the audited clearance rectangle: smaller
+       messages shrink (right edge fixed, clear of paintings), taller
+       wrapped messages rise instead of covering the label below. */
+    var desired = sp.userData.bubbleSize;
+    var w = desired ? Math.min(desired.w, layout.w) : layout.w;
+    var maxH = (kind === 'speech' || kind === 'permission') ? 1.15 : layout.h;
+    var h = desired ? Math.min(desired.h, maxH) : layout.h;
+    var centreX = layout.centreX + (layout.w - w) / 2;
+    var y = layout.y;
+    if (kind === 'speech' || kind === 'permission')
+      y = Math.min(3.05, Math.max(layout.y, 2.48 + h / 2));
+    else if (h > layout.h) y = layout.y + (h - layout.h) / 2;
+    var dx = centreX - wp.x, dz = 0;
     sp.position.set((dx * Math.cos(yaw) - dz * Math.sin(yaw)) / s,
-      layout.y / s, (dx * Math.sin(yaw) + dz * Math.cos(yaw)) / s);
-    sp.scale.set(layout.w / s, layout.h / s, 1);
-    return layout;
+      y / s, (dx * Math.sin(yaw) + dz * Math.cos(yaw)) / s);
+    sp.scale.set(w / s, h / s, 1);
+    return Object.assign({}, layout, { centreX: centreX, y: y, w: w, h: h });
   }
   function layoutOwnerBubbles(an) {
     if (!an || an.agent.id !== 'owner') return;
@@ -4317,39 +4364,54 @@ export function startOffice(CFG) {
   function setSpeech(an, text, kind) {
     text = cleanBubbleText(text); /* never render a literal unicode escape */
     if (!an.speechBubble) return;
-    /* Owner cabin bubble sits west of the paintings, so its tail
-       points from the bubble's lower-right toward the owner. */
     var tailRight = ownerInDeskZone(an);
     if (an.speechLine === text && an.speechKind === kind &&
         an.speechTailRight === tailRight) return;
     an.speechLine = text; an.speechKind = kind;
     an.speechTailRight = tailRight;
-    var ctx = an.speechCanvas.getContext('2d'), w = 720, h = 270;
-    ctx.setTransform(0.75, 0, 0, 0.75, 0, 0);
+    /* Sized from the message itself; owner-cabin width is capped to
+       the painting-clearance rectangle so text wraps taller instead
+       of being squashed. Canvas pixels follow the bubble size, so
+       short text is never stretched over a fixed wide texture. */
+    var size = bubbleSizeForMessage(text, { kind: kind === 'think' ? 'think' : 'speech',
+      maxW: tailRight ? OWNER_BUBBLE_LAYOUT.speech.top.w : undefined });
+    an.speechSize = size;
+    an.speechBubble.userData.bubbleSize = size;
+    var px = 200, w = Math.round(size.w * px), h = Math.round(size.h * px);
+    if (an.speechCanvas.width !== w || an.speechCanvas.height !== h) {
+      an.speechCanvas.width = w; an.speechCanvas.height = h;
+    }
+    var ctx = an.speechCanvas.getContext('2d');
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, w, h);
     var think = kind === 'think';
+    var tailH = 34, bodyH = h - tailH;
     ctx.fillStyle = think ? 'rgba(235,245,255,0.97)' : 'rgba(255,255,255,0.97)';
     ctx.beginPath();
-    if (ctx.roundRect) ctx.roundRect(8, 8, w - 16, h - 58, think ? 64 : 36);
-    else ctx.rect(8, 8, w - 16, h - 58);
+    if (ctx.roundRect) ctx.roundRect(5, 5, w - 10, bodyH - 8, think ? 42 : 28);
+    else ctx.rect(5, 5, w - 10, bodyH - 8);
     ctx.fill();
-    ctx.strokeStyle = think ? '#7fb6dd' : an.agent.accent; ctx.lineWidth = 7; ctx.stroke();
+    ctx.strokeStyle = think ? '#7fb6dd' : an.agent.accent; ctx.lineWidth = 5; ctx.stroke();
     ctx.fillStyle = think ? 'rgba(235,245,255,0.97)' : 'rgba(255,255,255,0.97)';
     if (think) {
-      var tx = tailRight ? w - 92 : w / 2 - 26;
-      ctx.beginPath(); ctx.arc(tx, h - 34, 17, 0, 7); ctx.fill();
-      ctx.strokeStyle = '#7fb6dd'; ctx.lineWidth = 5; ctx.stroke();
-      ctx.beginPath(); ctx.arc(tx + 20, h - 12, 10, 0, 7); ctx.fill(); ctx.stroke();
+      var tx = tailRight ? w - 62 : w / 2 - 18;
+      ctx.beginPath(); ctx.arc(tx, h - 24, 12, 0, 7); ctx.fill();
+      ctx.strokeStyle = '#7fb6dd'; ctx.lineWidth = 4; ctx.stroke();
+      ctx.beginPath(); ctx.arc(tx + 15, h - 8, 7, 0, 7); ctx.fill(); ctx.stroke();
     } else if (tailRight) {
-      ctx.beginPath(); ctx.moveTo(w - 150, h - 52); ctx.lineTo(w - 70, h - 52);
-      ctx.lineTo(w - 28, h - 8); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(w - 104, bodyH - 4); ctx.lineTo(w - 48, bodyH - 4);
+      ctx.lineTo(w - 20, h - 5); ctx.closePath(); ctx.fill();
     } else {
-      ctx.beginPath(); ctx.moveTo(w / 2 - 30, h - 52); ctx.lineTo(w / 2 + 30, h - 52);
-      ctx.lineTo(w / 2, h - 8); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(w / 2 - 21, bodyH - 4); ctx.lineTo(w / 2 + 21, bodyH - 4);
+      ctx.lineTo(w / 2, h - 5); ctx.closePath(); ctx.fill();
     }
     ctx.fillStyle = think ? '#33506b' : '#17202c';
-    ctx.font = (think ? 'italic 600 ' : '600 ') + '41px Arial';
-    wrapText(ctx, text, 40, 72, w - 80, 52, 3);
+    ctx.font = (think ? 'italic 600 ' : '600 ') + '30px Arial';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    var lineH = 0.21 * px;
+    var y0 = bodyH / 2 - (size.lineTexts.length - 1) * lineH / 2;
+    size.lineTexts.forEach(function (line, i) { ctx.fillText(line, w / 2, y0 + i * lineH); });
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
     an.speechTex.needsUpdate = true;
   }
   function showSpeech(an, text, kind, opacity) {
@@ -4360,8 +4422,11 @@ export function startOffice(CFG) {
       var layout = placeCabinSprite(an, an.speechBubble, 'speech');
       op = Math.min(op, layout.opacity);
     } else {
+      var size = an.speechSize || bubbleSizeForMessage(text, { kind: kind });
+      var factor = top ? 1.55 : 1;
       an.speechBubble.position.x = 0; an.speechBubble.position.z = 0;
-      an.speechBubble.scale.set(top ? 4.4 : 2.6, top ? 1.65 : 0.98, 1);
+      an.speechBubble.position.y = 2.25 + size.h * factor / 2;
+      an.speechBubble.scale.set(size.w * factor, size.h * factor, 1);
     }
     an.speechBubble.visible = true;
     an.speechBubble.material.opacity = op;
@@ -4843,7 +4908,9 @@ export function startOffice(CFG) {
         an.label.material.opacity = labelFade * layout.opacity *
           (speechUp ? 0.3 : 1);
       } else {
-        an.label.scale.set((1.85 + topBlend * 3.9) * f, (0.435 + topBlend * 0.915) * f, 1);
+        var ls = an.label.userData.bubbleSize || { w: 1.85, h: 0.435 };
+        var grow = 1 + topBlend * 2.1;
+        an.label.scale.set(ls.w * grow * f, ls.h * grow * f, 1);
         an.label.material.opacity = labelFade;
       }
       an.label.visible = labelFade > 0.02 &&
@@ -4884,7 +4951,8 @@ export function startOffice(CFG) {
       var sc = 1.12 + b * 0.33;
       an.group.scale.setScalar(sc);
       if (an.chair) an.chair.scale.setScalar(1 + b * 0.22);
-      an.label.scale.set(1.85 + b * 3.9, 0.435 + b * 0.915, 1);
+      var ls2 = an.label.userData.bubbleSize || { w: 1.85, h: 0.435 };
+      an.label.scale.set(ls2.w * (1 + b * 2.1), ls2.h * (1 + b * 2.1), 1);
     });
     animatedAgents.forEach(layoutOwnerBubbles);
     topScaleObjects.forEach(function (o) { o.scale.setScalar(1 + b * 0.45); });
@@ -5117,10 +5185,9 @@ export function startOffice(CFG) {
     if (!bubbleGate.trigger(an.agent.id, 'activity-change', now, {
       audience: audienceFor(an), duration: 6,
       cooldown: BUBBLE_RULES.cooldownSec })) return;
-    var sp = topSprite(text, null, an.agent.accent, 4.6, 0.86, false);
-    sp.userData.signage = false; sp.userData.messageBubble = true;
+    var sp = messageSprite(text, an.agent.accent, 'activity');
     sp.userData.eventBubbleUntil = now + 6;
-    sp.position.set(0, 3.05, 0);
+    sp.position.set(0, 2.65 + sp.userData.bubbleSize.h / 2, 0);
     sp.userData.agentId = an.agent.id;
     an.group.add(sp);
     an.activitySprite = sp;

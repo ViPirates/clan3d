@@ -11,7 +11,7 @@ import { speechLines, createBubbleGate, bubbleAudience, edgeEntered, BUBBLE_RULE
   coffeeServiceIssues, BUBBLE_EVENTS, cleanBubbleText, coffeeHandoverState,
   TOP_VIEW_PACKING, topViewPackingIssues, OWNER_BUBBLE_LAYOUT,
   ownerBubbleLayout, ownerBubbleRect, ownerBubbleIssues,
-  bubbleFadeOpacity } from "../src/office-life.js";
+  bubbleFadeOpacity, bubbleSizeForMessage, wrapBubbleLines } from "../src/office-life.js";
 import { SEAT_CATALOGUE, WAITING_SPOTS } from "../src/seats.js";
 import { applyEvent } from "../src/events.js";
 
@@ -1751,4 +1751,41 @@ test("coffee service: engine wiring tap/schedule/activity, cup/steam/status, gua
   const life = readFileSync(new URL("../src/office-life.js", import.meta.url), "utf8");
   const coffeeSection = life.slice(life.indexOf("Coffee service for the owner"));
   assert.ok(!/\b(aria|muse|romantic|kiss|passcode)\b/i.test(coffeeSection));
+});
+
+test("bubbles: height and size are based on the message", async () => {
+  const short = bubbleSizeForMessage("Hi!", { kind: "speech" });
+  const mid = bubbleSizeForMessage("Checking the build now", { kind: "speech" });
+  const long = bubbleSizeForMessage(
+    "Reviewing the full pull request and checking every changed file before approval",
+    { kind: "speech" });
+  assert.ok(short.w < mid.w && short.h <= mid.h, "short message gets a small bubble");
+  assert.ok(long.lines > mid.lines && long.h > mid.h, "long message wraps taller");
+  assert.ok(long.w <= 3.05 && long.h <= 1.27, "speech bubble stays within caps");
+  assert.ok(long.lineTexts.every((l) => l.length <= long.charsPerLine));
+  const think = bubbleSizeForMessage("Thinking about the next step here", { kind: "think" });
+  assert.ok(think.w > short.w && think.lines >= 1);
+  const labelShort = bubbleSizeForMessage("Mia", { kind: "label" });
+  const labelLong = bubbleSizeForMessage("Managing Director", { kind: "label" });
+  assert.ok(labelShort.w < labelLong.w && labelLong.w <= 2.35);
+  const topShort = bubbleSizeForMessage("Done", { kind: "top" });
+  const topLong = bubbleSizeForMessage(
+    "Scanning every repository file and building the complete office layout",
+    { kind: "top" });
+  assert.ok(topShort.w < topLong.w && topLong.h > topShort.h && topLong.w <= 4.8);
+  const permShort = bubbleSizeForMessage("Run tests?", { kind: "permission" });
+  const permLong = bubbleSizeForMessage(
+    "Allow editing the production configuration and restarting every service now?",
+    { kind: "permission" });
+  assert.ok(permLong.h > permShort.h && permLong.w <= 2.6 && permShort.lines >= 2);
+  const capped = bubbleSizeForMessage("word ".repeat(80), { kind: "speech" });
+  assert.ok(capped.truncated && capped.lines <= 4 && capped.lineTexts.at(-1).endsWith("..."));
+  assert.deepEqual(wrapBubbleLines("one two three", 7, 4).lines, ["one two", "three"]);
+  const { readFileSync } = await import("node:fs");
+  const engine = readFileSync(new URL("../src/engine.js", import.meta.url), "utf8");
+  for (const marker of ["bubbleSizeForMessage(text", "messageSprite(a.bubble",
+      "messageSprite(text, an.agent.accent, 'activity')",
+      "bubbleSizeForMessage(permText", "bubbleSizeForMessage(a.label"])
+    assert.ok(engine.includes(marker), `message-sized bubble wiring missing ${marker}`);
+  assert.doesNotMatch(engine, /speechBubble\.scale\.set\(top \? 4\.4/);
 });
